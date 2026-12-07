@@ -118,3 +118,6 @@ model: "assets/yolo11_buff_int8.xml"
 #####-----buff_aimer参数-----#####
 fire_gap_time: 0.700   # s
 predict_time: 0.120     # s
+
+#####-----录包参数-----#####
+recorder_min_free_memory_ratio: 15 # 可用内存比例低于此值(%)时停止录包；0 表示不启用

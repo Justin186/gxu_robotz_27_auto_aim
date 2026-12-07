@@ -20,6 +20,7 @@
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
 #include "tools/recorder.hpp"
+#include "tools/yaml.hpp"
 #include "tools/thread_safe_queue.hpp"
 
 #ifdef USE_RERUN
@@ -129,7 +130,11 @@ int main(int argc, char * argv[])
   }
 
   tools::Exiter exiter;
-  tools::Recorder recorder;
+  auto yaml = tools::load(config_path);
+  auto recorder_min_free_memory_ratio =
+    tools::read<double>(yaml, "recorder_min_free_memory_ratio", 0.0);
+
+  tools::Recorder recorder(30, recorder_min_free_memory_ratio);
 
 #ifdef USE_RERUN
   std::optional<rerun::RecordingStream> rec_stream;

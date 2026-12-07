@@ -194,6 +194,7 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   pitch_solver_->settings->max_iter = 10;
 }
 
+// 把"目标在哪"变成"云台该指向哪个角度"
 Eigen::Matrix<double, 2, 1> Planner::aim(
   const Target & target, double bullet_speed, int & id_state, bool publish_debug)
 {

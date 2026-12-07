@@ -21,6 +21,7 @@
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
 #include "tools/recorder.hpp"
+#include "tools/yaml.hpp"
 #include "tools/thread_safe_queue.hpp"
 
 // ============================================================================
@@ -83,7 +84,11 @@ int main(int argc, char * argv[])
   auto record = cli.get<bool>("rec");
 
   tools::Exiter exiter;
-  tools::Recorder recorder;
+  auto yaml = tools::load(config_path);
+  auto recorder_min_free_memory_ratio =
+    tools::read<double>(yaml, "recorder_min_free_memory_ratio", 0.0);
+
+  tools::Recorder recorder(30, recorder_min_free_memory_ratio);
 
   // ---- 通信：串口（视觉帧 + nav 帧）与 ROS2（与导航之间）----
   io::Gimbal gimbal(config_path);

@@ -69,10 +69,10 @@ outpost_max_temp_lost_count: 75
 #####-----aimer参数-----#####
 yaw_offset: 0 # degree -2.5
 pitch_offset: 3  # degree 2
-comming_angle: 55 # degree
-leaving_angle: 20 # degree
-left_yaw_offset: -1
-right_yaw_offset: -0.6
+# comming_angle: 55 # degree
+# leaving_angle: 20 # degree
+# left_yaw_offset: -1
+# right_yaw_offset: -0.6
 decision_speed: 10 # rad/s
 high_speed_delay_time: 0.026 # s
 low_speed_delay_time: 0.120 # s
@@ -80,13 +80,13 @@ max_armor_angle: 30 # degree
 defult_bullet_speed: 22 # m/s
 
 #####-----shooter参数-----#####
-first_tolerance: 5 # 近距离射击容差，degree
-second_tolerance: 2 # 远距离射击容差，degree
-judge_distance: 3 #距离判断阈值
-auto_fire: true # 是否由自瞄控  制射击
+# first_tolerance: 5 # 近距离射击容差，degree
+# second_tolerance: 2 # 远距离射击容差，degree
+# judge_distance: 3 #距离判断阈值
+# auto_fire: true # 是否由自瞄控  制射击
 
 #####-----decider参数-----#####
-mode: 1
+mode: 1 #哨兵
 
 #####-----工业相机标定参数-----#####
 R_gimbal2imubody: [1, 0, 0, 0, 1, 0,  0, 0, 1]
@@ -114,3 +114,6 @@ model: "assets/yolo11_buff_int8.xml"
 #####-----buff_aimer参数-----#####
 fire_gap_time: 0.700   # s
 predict_time: 0.120     # s
+
+#####-----录包参数-----#####
+recorder_min_free_memory_ratio: 15 # 可用内存比例低于此值(%)时停止录包；0 表示不启用
