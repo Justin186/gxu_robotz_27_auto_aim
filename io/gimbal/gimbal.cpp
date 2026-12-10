@@ -246,6 +246,10 @@ void Gimbal::read_thread()
       state_.bullet_count = fb.bullet_count;
       state_.yaw_offset = fb.yaw_offset;
       state_.pitch_offset = fb.pitch_offset;
+      state_.state = fb.state;
+      state_.p1_angle = fb.p1_angle;
+      state_.p2_angle = fb.p2_angle;
+      state_.posture = fb.posture;
       mode_ = fb.mode;
       if (!fb.mode_valid) {
         tools::logger()->warn("[Gimbal] Invalid mode: {}", fb.raw_mode);

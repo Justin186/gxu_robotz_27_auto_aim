@@ -21,8 +21,8 @@ void NavigationSender::send(const NavCommand & command)
     throw std::runtime_error("导航串口未打开");
   }
 
-  uint8_t frame[SentryProtocol<false>::tx_nav_frame_size]{};
-  SentryProtocol<false>::tx_encode_nav(command, frame, crc_order_);
+  uint8_t frame[SentryProtocol::tx_nav_frame_size]{};
+  SentryProtocol::tx_encode_nav(command, frame, crc_order_);
   serial_.write(frame, sizeof(frame));
 }
 

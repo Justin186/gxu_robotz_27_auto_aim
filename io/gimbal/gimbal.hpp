@@ -32,6 +32,11 @@ struct GimbalState
   uint16_t bullet_count = 0;
   int8_t yaw_offset = 0;
   int8_t pitch_offset = 0;
+  // ---- 哨兵 v1.2 新增（帧 C）----
+  uint8_t state = 0;
+  float p1_angle = 0;
+  float p2_angle = 0;
+  uint8_t posture = 0;
 };
 
 // 云台串口：负责收发帧、维护状态、给出插值后的四元数。

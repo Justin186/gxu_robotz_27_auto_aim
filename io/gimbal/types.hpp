@@ -50,6 +50,12 @@ struct GimbalFeedback
   GimbalMode mode = GimbalMode::IDLE;
   uint8_t raw_mode = 0;  // 线上的原始 mode，仅用于日志
   bool mode_valid = true;
+
+  // ---- 哨兵 v1.2 新增（帧 C）----
+  uint8_t state = 0;    // 状态位域，见 VfStateBit
+  float p1_angle = 0;   // 大 p 关节角 rad
+  float p2_angle = 0;   // 小 p 关节角 rad
+  uint8_t posture = 0;  // 规则姿态 1 攻 / 2 防 / 3 移
 };
 
 struct GimbalCommand
@@ -92,6 +98,9 @@ struct NavFeedback
   uint16_t base_Hp = 0;                    // 基地血量
   float pos_x = 0;                         // 位置 x (米)
   float pos_y = 0;                         // 位置 y (米)
+  uint16_t heat_limit = 0;                 // 枪口热量上限
+  float bullet_speed = 0;                  // 实测弹速 m/s
+  uint8_t valid = 0;                       // 底盘/裁判数据是否有效
 };
 
 // 一次上行解析的输出。按帧的 RxKind 取对应那一半，另一半保持默认值。
