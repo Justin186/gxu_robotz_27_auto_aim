@@ -2,6 +2,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <utility>
+
 namespace auto_aim
 {
 namespace multithread
@@ -13,29 +15,16 @@ MultiThreadDetector::MultiThreadDetector(const std::string & config_path, bool d
   auto yaml = YAML::LoadFile(config_path);
   auto yolo_name = yaml["yolo_name"].as<std::string>();
   auto model_path = yaml[yolo_name + "_model_path"].as<std::string>();
-  device_ = yaml["device"].as<std::string>();
 
-  auto model = core_.read_model(model_path);
-  ov::preprocess::PrePostProcessor ppp(model);
-  auto & input = ppp.input();
-
-  input.tensor()
-    .set_element_type(ov::element::u8)
-    .set_shape({1, 640, 640, 3})  // TODO
-    .set_layout("NHWC")
-    .set_color_format(ov::preprocess::ColorFormat::BGR);
-
-  input.model().set_layout("NCHW");
-
-  input.preprocess()
-    .convert_element_type(ov::element::f32)
-    .convert_color(ov::preprocess::ColorFormat::RGB)
-    // .resize(ov::preprocess::ResizeAlgorithm::RESIZE_LINEAR)
-    .scale(255.0);
-
-  model = ppp.build();
-  compiled_model_ = core_.compile_model(
-    model, device_, ov::hint::performance_mode(ov::hint::PerformanceMode::THROUGHPUT));
+  // 多线程检测器自己再拿一份引擎（yolo_ 那份只用来做后处理）
+  BackendOptions options;
+  options.model_path = model_path;
+  options.input_width = 640;
+  options.input_height = 640;
+  options.input = ModelInput::BGR_IMAGE;
+  options.device = yaml["device"] ? yaml["device"].as<std::string>() : std::string();
+  options.name = "MultiThreadDetector";
+  backend_ = create_backend(options);
 
   tools::logger()->info("[MultiThreadDetector] initialized !");
 }
@@ -53,24 +42,34 @@ void MultiThreadDetector::push(cv::Mat img, std::chrono::steady_clock::time_poin
   auto roi = cv::Rect(0, 0, w, h);
   cv::resize(img, input(roi), {w, h});
 
-  auto input_port = compiled_model_.input();
-  auto infer_request = compiled_model_.create_infer_request();
-  ov::Tensor input_tensor(ov::element::u8, {1, 640, 640, 3}, input.data);
+  // 推理丢到后台线程，主线程可以继续抓图；结果在 pop()/debug_pop() 里等
+  auto handle = std::make_shared<std::future<InferResult>>(std::async(
+    std::launch::async, [this, input]() {
+      std::lock_guard<std::mutex> lock(infer_mutex_);
+      const auto output = backend_->infer(input);
 
-  infer_request.set_input_tensor(input_tensor);
-  infer_request.start_async();
-  queue_.push({img.clone(), t, std::move(infer_request)});
+      InferResult result;
+      result.rows = output.rows;
+      result.cols = output.cols;
+      if (output.is_fp16()) {
+        result.data.resize(output.count);
+        fp16_to_fp32(output.fp16, result.data.data(), output.count);
+      } else {
+        result.data.assign(output.fp32, output.fp32 + output.count);
+      }
+      return result;
+    }));
+
+  queue_.push({img.clone(), t, std::move(handle)});
 }
 
 std::tuple<std::list<Armor>, std::chrono::steady_clock::time_point> MultiThreadDetector::pop()
 {
-  auto [img, t, infer_request] = queue_.pop();
-  infer_request.wait();
+  auto [img, t, handle] = queue_.pop();
 
-  // postprocess
-  auto output_tensor = infer_request.get_output_tensor();
-  auto output_shape = output_tensor.get_shape();
-  cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
+  auto result = handle->get();
+  cv::Mat output(result.rows, result.cols, CV_32F, result.data.data());
+
   auto x_scale = static_cast<double>(640) / img.rows;
   auto y_scale = static_cast<double>(640) / img.cols;
   auto scale = std::min(x_scale, y_scale);
@@ -82,13 +81,11 @@ std::tuple<std::list<Armor>, std::chrono::steady_clock::time_point> MultiThreadD
 std::tuple<cv::Mat, std::list<Armor>, std::chrono::steady_clock::time_point>
 MultiThreadDetector::debug_pop()
 {
-  auto [img, t, infer_request] = queue_.pop();
-  infer_request.wait();
+  auto [img, t, handle] = queue_.pop();
 
-  // postprocess
-  auto output_tensor = infer_request.get_output_tensor();
-  auto output_shape = output_tensor.get_shape();
-  cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
+  auto result = handle->get();
+  cv::Mat output(result.rows, result.cols, CV_32F, result.data.data());
+
   auto x_scale = static_cast<double>(640) / img.rows;
   auto y_scale = static_cast<double>(640) / img.cols;
   auto scale = std::min(x_scale, y_scale);

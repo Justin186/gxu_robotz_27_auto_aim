@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
-# OpenVINO 的查找与路径由顶层 CMakeLists 统一处理，这里不再写死
-find_package(OpenVINO REQUIRED)
+# 推理后端（OpenVINO / TensorRT）的查找由顶层 CMakeLists 按 SP_ARCH 统一处理，
+# 这里只用 ${SP_INFER_LIBS}，不再写死。
 find_package(Ceres REQUIRED)
 
 add_library(auto_buff OBJECT 
@@ -13,4 +13,4 @@ add_library(auto_buff OBJECT
     yolo11_buff.cpp
 )
 
-target_link_libraries(auto_buff auto_aim openvino::runtime ${CERES_LIBRARIES})
+target_link_libraries(auto_buff auto_aim ${SP_INFER_LIBS} ${CERES_LIBRARIES})

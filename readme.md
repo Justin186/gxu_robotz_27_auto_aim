@@ -37,7 +37,9 @@
 **必需**
 
 - [HikRobot SDK](https://www.hikrobotics.com/cn2/source/support/software/MVS_STD_GML_V2.1.2_231116.zip)
-- [OpenVINO](https://docs.openvino.ai/2024/get-started/install-openvino/install-openvino-archive-linux.html)（apt 装即可，CMake 走标准搜索；特殊路径用 `-DOpenVINO_DIR=`）
+- 推理后端（按 `SP_ARCH` 二选一，见"目标架构"一节）
+  - **x86**（NUC / 开发机）：[OpenVINO](https://docs.openvino.ai/2024/get-started/install-openvino/install-openvino-archive-linux.html)（apt 装即可，CMake 走标准搜索；特殊路径用 `-DOpenVINO_DIR=`）
+  - **jetson**（Nano）：JetPack 自带的 CUDA + TensorRT（`NvInfer.h` / `nvinfer` / `nvonnxparser`），**不装 OpenVINO**
 - 系统包：
 
 ```bash
@@ -133,23 +135,25 @@ cmake -S . -B b     # 只要不报 "Could not find a package configuration file"
 ### 兵种预设
 
 ```bash
-cmake --preset infantry        # 或 hero / sentry / sim / dev
-cmake --build --preset infantry -j$(nproc)
+cmake --preset infantry4       # 或 infantry3 / hero / sentry / sim / dev
+cmake --build --preset infantry4 -j$(nproc)
 ```
 
-| 预设 | 自瞄 | 打符 | 全向感知 | ROS2 | 仿真 | rerun | 测试 | 标定 | 云台协议 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|---|
-| `hero`（重装 22mm） | ✓ | | | | | ✓ | ✓ | ✓ | standard |
-| `infantry`（步兵 42mm，轮腿/狗洞共用） | ✓ | | | | | ✓ | ✓ | ✓ | standard |
-| `sentry`（哨兵 42mm） | ✓ | ✓ | ✓ | | | ✓ | ✓ | ✓ | sentry |
-| `sim`（仿真） | ✓ | | | | ✓ | ✓ | | | standard |
-| `dev`（开发机） | ✓ | | | | | ✓ | ✓ | | standard |
+| 预设 | 自瞄 | 打符 | 全向感知 | ROS2 | 仿真 | rerun | 测试 | 标定 | 云台协议 | 推理后端 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|---|---|
+| `hero`（重装 22mm） | ✓ | | | | | ✓ | ✓ | ✓ | standard | OpenVINO |
+| `infantry3`（步兵3，狗洞步兵 / Jetson Nano） | ✓ | | | | | ✓ | ✓ | ✓ | standard | TensorRT |
+| `infantry4`（步兵4，42mm 轮腿） | ✓ | | | | | ✓ | ✓ | ✓ | standard | OpenVINO |
+| `sentry`（哨兵 42mm） | ✓ | ✓ | ✓ | | | ✓ | ✓ | ✓ | sentry | OpenVINO |
+| `sim`（仿真） | ✓ | | | | ✓ | ✓ | | | standard | OpenVINO |
+| `dev`（开发机） | ✓ | | | | | ✓ | ✓ | | standard | OpenVINO |
 
 > `sentry` 的 `BUILD_NAV` 目前是**关的**（开发机上没装 ROS2）。真要编 `sentry` 程序时，
 > 把 `cmake/presets/sentry.cmake` 里那行改回 `ON`，并先 `source /opt/ros/humble/setup.bash`。
 
-两个步兵的差异只在 `configs/infantry3.yaml` / `configs/infantry4.yaml`（按车号），
-构建配置完全一致。
+两个步兵的开关完全一致，差别只有两点：配置文件（`configs/infantry3.yaml` /
+`configs/infantry4.yaml`，按车号）和推理后端（`infantry3` 是 Nano，用 TensorRT；
+`infantry4` 是 NUC，用 OpenVINO）。
 
 新增兵种：往 `cmake/presets/` 丢一个 `<名字>.cmake` 即可，顶层会自动发现，`-DROBOT=<名字>` 立刻可用。
 
@@ -176,8 +180,8 @@ cmake --build build -j$(nproc)
 
 | 开关 | 默认 | 作用 |
 |---|:-:|---|
-| `BUILD_AUTO_AIM` | ON | 自瞄核心（需要 OpenVINO） |
-| `BUILD_AUTO_BUFF` | ON | 打符（需要 OpenVINO + Ceres） |
+| `BUILD_AUTO_AIM` | ON | 自瞄核心（需要推理后端，见 `SP_ARCH`） |
+| `BUILD_AUTO_BUFF` | ON | 打符（需要推理后端 + Ceres） |
 | `BUILD_OMNIPERCEPTION` | OFF | 全向感知（哨兵） |
 | `BUILD_NAV` | OFF | ROS2 通信（哨兵导航 / ROS2 仿真桥） |
 | `BUILD_SIM` | OFF | 共享内存 + 仿真 IMU |
@@ -186,6 +190,49 @@ cmake --build build -j$(nproc)
 | `BUILD_CALIBRATION` | ON | 标定程序 |
 
 重依赖是按需查找的：不用打符就不找 Ceres，不开 ROS2 就不找 rclcpp，不开 rerun 就不找 rerun_sdk。
+
+### 目标架构 / 推理后端（编译期）
+
+`SP_ARCH` 在 configure 时就把推理后端定死，**不做运行时切换**：
+
+| `SP_ARCH` | 适用 | 推理后端 | 需要的库 |
+|---|---|---|---|
+| `x86`（默认） | NUC / 开发机 | OpenVINO | `find_package(OpenVINO)` |
+| `jetson` | Jetson Nano 等 aarch64 | TensorRT | CUDA（`cudart`）+ `NvInfer.h` / `nvinfer` / `nvonnxparser` |
+| `arm` | 预留，尚未实现 | — | configure 时直接报错 |
+
+- `x86`：模型用 OpenVINO IR（`.xml` + `.bin`）或 `.onnx`
+- `jetson`：模型必须给 `.trt` / `.engine`；给 `.onnx` 也可以，程序启动时现场构建引擎（慢几十秒，但不挑 TensorRT 版本）
+- 两套架构的 yaml 差别只有 `yolov5_model_path` 这一项（见 `configs/infantry3.yaml` 里的注释）
+- 架构与兵种是两回事：`-DROBOT=` 管功能开关，`SP_ARCH` 管推理后端，互不影响
+
+```bash
+cmake -B build -DROBOT=infantry3                      # 等价于 -DSP_ARCH=jetson
+cmake -B build -DROBOT=infantry4                      # 等价于 -DSP_ARCH=x86
+cmake -B build -DROBOT=custom -DSP_ARCH=jetson        # 手动组合
+```
+
+#### 推理后端的代码组织
+
+yolo 各实现（yolov5 / yolo11 / yolov8 / 打符 / 多线程检测器）只跟 `IBackend` 打交道，
+不关心底下是 OpenVINO 还是 TensorRT：
+
+```
+tasks/auto_aim/infer/
+├── backend.hpp              IBackend 抽象：BGR 图 / CHW float 两种输入约定，fp16/fp32 输出
+├── backend_openvino.cpp     x86
+├── backend_tensorrt.cpp     jetson
+├── backend_factory.cpp      ← 唯一一处按架构选实现，并列之外直接 #error
+└── half.hpp                 fp16 <-> fp32
+tasks/auto_aim/trt_infer.{hpp,cpp}   TensorRT 细节封装（pimpl，头文件不暴露 NvInfer）
+```
+
+**新增一个架构（比如 arm）只要三步，上层一行都不用改：**
+
+1. 写 `infer/backend_xxx.{hpp,cpp}`，实现 `IBackend`
+2. `infer/backend_factory.cpp` 里加一个 `#elif defined(SP_INFER_BACKEND_XXX)`
+3. 顶层 `CMakeLists.txt` 的 `SP_ARCH` 分支加上新架构（找依赖 + `add_compile_definitions(SP_INFER_BACKEND_XXX)` + `SP_INFER_LIBS`），
+   再把新源文件加进 `tasks/auto_aim/CMakeLists.txt` 的对应分支
 
 ### 云台串口协议（编译期）
 
@@ -198,7 +245,7 @@ cmake --build build -j$(nproc)
 **电控没实现那两个字节时必须关掉，否则整帧错位**（症状：收不到帧、或 CRC 一直校验失败）。
 
 ```bash
-cmake -B build -DROBOT=infantry -DGIMBAL_HAS_OFFSET=OFF
+cmake -B build -DROBOT=infantry4 -DGIMBAL_HAS_OFFSET=OFF
 ```
 
 ### 哨兵：额外构建 sp_msgs

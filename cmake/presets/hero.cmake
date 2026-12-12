@@ -14,6 +14,9 @@ set(BUILD_DEBUG           ON  CACHE BOOL "调试可视化（rerun，需预先安
 set(BUILD_TESTS           ON  CACHE BOOL "测试程序与调试工具")
 set(BUILD_CALIBRATION     ON  CACHE BOOL "标定程序")
 
+# 目标架构 / 推理后端（见顶层 CMakeLists 里的 SP_ARCH）
+set(SP_ARCH               "x86" CACHE STRING "目标架构：x86（OpenVINO）/ jetson（TensorRT）/ arm（未实现）")
+
 # 云台串口（与电控的约定，见 io/gimbal/protocol.hpp / types.hpp）
 set(GIMBAL_PROTOCOL       "standard" CACHE STRING "云台串口协议")
 set(GIMBAL_HAS_OFFSET     ON  CACHE BOOL "反馈帧带 yaw/pitch 偏置（45 字节；OFF 为 43 字节）")

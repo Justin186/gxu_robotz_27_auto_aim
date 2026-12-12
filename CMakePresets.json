@@ -19,10 +19,16 @@
       "cacheVariables": { "ROBOT": "hero" }
     },
     {
-      "name": "infantry",
+      "name": "infantry3",
       "inherits": "base",
-      "displayName": "步兵（42mm 小弹丸，轮腿 / 狗洞共用）",
-      "cacheVariables": { "ROBOT": "infantry" }
+      "displayName": "步兵3（狗洞步兵，Jetson Nano / TensorRT）",
+      "cacheVariables": { "ROBOT": "infantry3" }
+    },
+    {
+      "name": "infantry4",
+      "inherits": "base",
+      "displayName": "步兵4（42mm 小弹丸，x86 / OpenVINO）",
+      "cacheVariables": { "ROBOT": "infantry4" }
     },
     {
       "name": "sentry",
@@ -45,7 +51,8 @@
   ],
   "buildPresets": [
     { "name": "hero", "configurePreset": "hero" },
-    { "name": "infantry", "configurePreset": "infantry" },
+    { "name": "infantry3", "configurePreset": "infantry3" },
+    { "name": "infantry4", "configurePreset": "infantry4" },
     { "name": "sentry", "configurePreset": "sentry" },
     { "name": "sim", "configurePreset": "sim" },
     { "name": "dev", "configurePreset": "dev" }

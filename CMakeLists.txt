@@ -42,7 +42,8 @@ set(SP_PRESET_MANAGED
   BUILD_TESTS
   BUILD_CALIBRATION
   GIMBAL_PROTOCOL
-  GIMBAL_HAS_OFFSET)
+  GIMBAL_HAS_OFFSET
+  SP_ARCH)
 
 # 记录上一次应用过的兵种 / 预设文件哈希。
 #
@@ -110,6 +111,14 @@ set_property(CACHE GIMBAL_PROTOCOL PROPERTY STRINGS standard sentry)
 # 电控没实现这两个字节时必须关掉，否则整帧错位（症状：收不到帧或 CRC 一直失败）。
 option(GIMBAL_HAS_OFFSET "云台反馈帧里带 yaw/pitch 稳态补偿偏置" ON)
 
+# ---- 目标架构 / 推理后端（编译期定死，不做运行时切换）----
+#   x86     开发机 / NUC：OpenVINO（CPU / 核显）
+#   jetson  Jetson Nano 等 aarch64 + CUDA：TensorRT
+#   arm     预留，还没有对应的推理后端实现
+# 预设会自动带上对应的值（infantry3 = jetson，其余 = x86）。
+set(SP_ARCH "x86" CACHE STRING "目标架构：x86（OpenVINO）/ jetson（TensorRT）/ arm（未实现）")
+set_property(CACHE SP_ARCH PROPERTY STRINGS x86 jetson arm)
+
 # ---- 开关之间的依赖约束：早报错，别拖到链接阶段 ----
 if(BUILD_AUTO_BUFF AND NOT BUILD_AUTO_AIM)
   message(FATAL_ERROR "BUILD_AUTO_BUFF 依赖 BUILD_AUTO_AIM（auto_buff 链接了 auto_aim）")
@@ -135,14 +144,62 @@ find_package(nlohmann_json REQUIRED)
 # 重依赖：按需查找，不用就不找
 # ============================================================================
 
-# ---- OpenVINO：自瞄 / 打符 / 全向感知 的推理都要用 ----
+# ---- 推理后端：自瞄 / 打符 / 全向感知 都要用，由 SP_ARCH 决定 ----
+# 子目录里统一用 ${SP_INFER_LIBS} 链接，不再各自 find_package。
+# 同时定义 SP_INFER_BACKEND_xxx 宏，tasks/auto_aim/infer/backend_factory.cpp
+# 靠它选具体后端实现；新增架构时这里加一个分支 + 那边加一个 #elif 即可。
 if(BUILD_AUTO_AIM OR BUILD_AUTO_BUFF OR BUILD_OMNIPERCEPTION)
-  # 不写死版本和路径，交给 find_package 走标准搜索：
-  #   - apt 安装的会落在 /usr/lib/cmake/openvino<版本>/
-  #   - Intel 官方压缩包解压后在 /opt/intel/<版本>/runtime/cmake/ 也能被找到
-  # 特殊情况用 -DOpenVINO_DIR=<你的路径> 指定
-  find_package(OpenVINO REQUIRED)
-  message(STATUS "OpenVINO: ${OpenVINO_DIR}")
+  if(SP_ARCH STREQUAL "x86")
+    # 不写死版本和路径，交给 find_package 走标准搜索：
+    #   - apt 安装的会落在 /usr/lib/cmake/openvino<版本>/
+    #   - Intel 官方压缩包解压后在 /opt/intel/<版本>/runtime/cmake/ 也能被找到
+    # 特殊情况用 -DOpenVINO_DIR=<你的路径> 指定
+    find_package(OpenVINO REQUIRED)
+    set(SP_INFER_LIBS openvino::runtime)
+    add_compile_definitions(SP_INFER_BACKEND_OPENVINO)
+    message(STATUS "推理后端: OpenVINO (${OpenVINO_DIR})")
+  elseif(SP_ARCH STREQUAL "jetson")
+    # Jetson 上只有 CUDA + TensorRT，不装 OpenVINO
+    # 这里不用 find_package(CUDAToolkit)：那个模块要 CMake >= 3.17，
+    # JetPack 自带的 cmake 版本不够，直接按路径找头文件与 cudart 更稳。
+    find_path(SP_CUDA_INCLUDE_DIR cuda_runtime_api.h
+      HINTS /usr/local/cuda/include /usr/include /usr/include/aarch64-linux-gnu)
+    find_library(SP_CUDART_LIBRARY cudart
+      HINTS /usr/local/cuda/lib64 /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu)
+    find_path(SP_TENSORRT_INCLUDE_DIR NvInfer.h
+      HINTS /usr/include /usr/local/include /usr/include/aarch64-linux-gnu
+            /opt/nvidia/tensorrt/include)
+    find_library(SP_TENSORRT_LIBRARY nvinfer
+      HINTS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu /opt/nvidia/tensorrt/lib)
+    find_library(SP_TENSORRT_PARSER nvonnxparser
+      HINTS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu /opt/nvidia/tensorrt/lib)
+    if(NOT SP_CUDA_INCLUDE_DIR OR NOT SP_CUDART_LIBRARY)
+      message(FATAL_ERROR
+        "SP_ARCH=jetson 需要 CUDA runtime，但没找到 cuda_runtime_api.h / cudart。\n"
+        "  头文件: ${SP_CUDA_INCLUDE_DIR}\n"
+        "  cudart: ${SP_CUDART_LIBRARY}\n"
+        "JetPack 一般自带在 /usr/local/cuda；自定义安装用 "
+        "-DSP_CUDA_INCLUDE_DIR=... -DSP_CUDART_LIBRARY=... 指定。")
+    endif()
+    if(NOT SP_TENSORRT_INCLUDE_DIR OR NOT SP_TENSORRT_LIBRARY OR NOT SP_TENSORRT_PARSER)
+      message(FATAL_ERROR
+        "SP_ARCH=jetson 需要 TensorRT，但没找到 NvInfer.h / nvinfer / nvonnxparser。\n"
+        "  头文件: ${SP_TENSORRT_INCLUDE_DIR}\n"
+        "  nvinfer: ${SP_TENSORRT_LIBRARY}\n"
+        "  nvonnxparser: ${SP_TENSORRT_PARSER}\n"
+        "如果是自编译的 TensorRT，用 -DSP_TENSORRT_INCLUDE_DIR=... 指定；"
+        "库路径一般是 /usr/lib/aarch64-linux-gnu。")
+    endif()
+    add_compile_definitions(SP_INFER_BACKEND_TENSORRT)
+    set(SP_INFER_LIBS ${SP_TENSORRT_LIBRARY} ${SP_TENSORRT_PARSER} ${SP_CUDART_LIBRARY})
+    include_directories(${SP_CUDA_INCLUDE_DIR} ${SP_TENSORRT_INCLUDE_DIR})
+    message(STATUS "推理后端: TensorRT (${SP_TENSORRT_LIBRARY})")
+  elseif(SP_ARCH STREQUAL "arm")
+    message(FATAL_ERROR
+      "SP_ARCH=arm 的推理后端还没实现：目前只有 x86（OpenVINO）和 jetson（TensorRT）。")
+  else()
+    message(FATAL_ERROR "未知的 SP_ARCH='${SP_ARCH}'，可选: x86 / jetson / arm")
+  endif()
 endif()
 
 # ---- Ceres：只有打符的弹道求解用 ----
@@ -241,10 +298,10 @@ endif()
 # ---- 打符 ----
 if(BUILD_AUTO_BUFF)
   add_executable(auto_buff_debug src/auto_buff_debug.cpp)
-  target_link_libraries(auto_buff_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io ${CERES_LIBRARIES})
+  target_link_libraries(auto_buff_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io ${CERES_LIBRARIES})
 
   add_executable(auto_buff_debug_mpc src/auto_buff_debug_mpc.cpp)
-  target_link_libraries(auto_buff_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io ${CERES_LIBRARIES})
+  target_link_libraries(auto_buff_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io ${CERES_LIBRARIES})
 endif()
 
 # ---- 仿真 ----
@@ -356,7 +413,7 @@ if(BUILD_TESTS)
   # ---- 需要 auto_buff ----
   if(BUILD_AUTO_BUFF)
     add_executable(auto_buff_test tests/auto_buff_test.cpp)
-    target_link_libraries(auto_buff_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io)
+    target_link_libraries(auto_buff_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io)
   endif()
 
   # ---- 主相机 + 左右 USB 多线程推理联调（需要 auto_aim + omniperception）----
@@ -411,6 +468,7 @@ endif()
 # ============================================================================
 message(STATUS "")
 message(STATUS "==================== 构建配置 ====================")
+message(STATUS "  架构 SP_ARCH                 : ${SP_ARCH}")
 message(STATUS "  自瞄 BUILD_AUTO_AIM          : ${BUILD_AUTO_AIM}")
 message(STATUS "  打符 BUILD_AUTO_BUFF         : ${BUILD_AUTO_BUFF}")
 message(STATUS "  全向感知 BUILD_OMNIPERCEPTION: ${BUILD_OMNIPERCEPTION}")

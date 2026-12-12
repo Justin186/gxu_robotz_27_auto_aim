@@ -2,14 +2,15 @@
 #define AUTO_AIM__YOLOV8_HPP
 
 #include <list>
+#include <memory>
 #include <opencv2/opencv.hpp>
-#include <openvino/openvino.hpp>
 #include <string>
 #include <vector>
 
 #include "tasks/auto_aim/armor.hpp"
 #include "tasks/auto_aim/classifier.hpp"
 #include "tasks/auto_aim/detector.hpp"
+#include "tasks/auto_aim/infer/backend.hpp"
 #include "tasks/auto_aim/yolo.hpp"
 
 namespace auto_aim
@@ -38,8 +39,10 @@ private:
   const float score_threshold_ = 0.7;
   double min_confidence_, binary_threshold_;
 
-  ov::Core core_;
-  ov::CompiledModel compiled_model_;
+  // 推理后端（x86 = OpenVINO，jetson = TensorRT），由编译期 SP_ARCH 决定
+  std::unique_ptr<IBackend> backend_;
+  // 416x416 letterbox 缓冲，复用避免每帧分配
+  cv::Mat letterbox_buffer_;
 
   cv::Rect roi_;
   cv::Point2f offset_;
