@@ -10,14 +10,13 @@ message(STATUS "--------------------CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}-------
 # 兵种预设（可选，只是给下面的开关填默认值）
 #
 #   cmake -B build -DROBOT=hero          # 重装
-#   cmake -B build -DROBOT=infantry      # 步兵（轮腿 / 狗洞共用）
+#   cmake -B build -DROBOT=infantry4     # 步兵
 #   cmake -B build -DROBOT=sentry        # 哨兵
 #   cmake -B build -DROBOT=sim           # 仿真
 #   cmake -B build -DROBOT=dev           # 开发机（全开）
 #   cmake -B build                       # 默认组合
 #
-# 命令行显式指定的 -DBUILD_xxx=ON/OFF 优先于预设。
-# 想完全手动控制就用 -DROBOT=custom。
+# 在 cmake/presets/<兵种>.cmake 中修改开关。
 # ============================================================================
 
 # 自动发现 cmake/presets/ 下的所有 *.cmake：
@@ -29,32 +28,27 @@ list(TRANSFORM _preset_names REPLACE "\\.cmake$" "")
 set(ROBOT "custom" CACHE STRING "兵种预设（可选值见 cmake/presets/ 目录）")
 set_property(CACHE ROBOT PROPERTY STRINGS custom ${_preset_names})
 
-# 受预设管理的开关。预设里它们是 set(X ... CACHE ...)，而 CMake 的规矩是 cache
-# 里已有同名项就跳过 —— 于是同一个 build 目录里（1）换 -DROBOT、（2）改预设文件，
-# 都不会生效，而且不报错，静默地按旧值继续编。这两种情况下面都显式处理。
-set(SP_PRESET_MANAGED
-  BUILD_AUTO_AIM
-  BUILD_AUTO_BUFF
-  BUILD_OMNIPERCEPTION
-  BUILD_NAV
-  BUILD_SIM
-  BUILD_DEBUG
-  BUILD_TESTS
-  BUILD_CALIBRATION
-  GIMBAL_PROTOCOL
-  GIMBAL_HAS_OFFSET
-  SP_ARCH)
+# 清理旧构建目录中保存过的预设项和预设记录。
+foreach(setting IN ITEMS
+    BUILD_AUTO_AIM BUILD_AUTO_BUFF BUILD_OMNIPERCEPTION BUILD_NAV
+    BUILD_SIM BUILD_DEBUG BUILD_TESTS BUILD_CALIBRATION
+    GIMBAL_PROTOCOL GIMBAL_HAS_OFFSET SP_ARCH
+    SP_APPLIED_ROBOT SP_APPLIED_PRESET_HASH)
+  unset(${setting} CACHE)
+endforeach()
 
-# 记录上一次应用过的兵种 / 预设文件哈希。
-#
-# 注意：INTERNAL 类型的缓存项每次 set 都会覆盖，所以必须先判断是否已存在，
-# 否则这两行会把上一次的记录清空，检测永远不触发。
-if(NOT DEFINED SP_APPLIED_ROBOT)
-  set(SP_APPLIED_ROBOT "" CACHE INTERNAL "上一次应用过的兵种预设")
-endif()
-if(NOT DEFINED SP_APPLIED_PRESET_HASH)
-  set(SP_APPLIED_PRESET_HASH "" CACHE INTERNAL "上一次应用过的预设文件哈希")
-endif()
+# custom 使用这组默认值，兵种预设用同名普通变量覆盖。
+set(BUILD_AUTO_AIM       ON)
+set(BUILD_AUTO_BUFF      ON)
+set(BUILD_OMNIPERCEPTION ON)
+set(BUILD_NAV            ON)
+set(BUILD_SIM            OFF)
+set(BUILD_DEBUG          OFF)
+set(BUILD_TESTS          ON)
+set(BUILD_CALIBRATION    ON)
+set(GIMBAL_PROTOCOL      "standard")
+set(GIMBAL_HAS_OFFSET    ON)
+set(SP_ARCH              "x86")
 
 if(NOT ROBOT STREQUAL "custom")
   set(_preset "${CMAKE_SOURCE_DIR}/cmake/presets/${ROBOT}.cmake")
@@ -62,62 +56,9 @@ if(NOT ROBOT STREQUAL "custom")
     message(FATAL_ERROR "未知兵种预设 '${ROBOT}'，可选: custom;${_preset_names}")
   endif()
 
-  # 用内容哈希而不是修改时间来判定：touch、切分支都不该触发重置。
-  file(MD5 "${_preset}" _preset_hash)
-
-  set(_reset_reason "")
-  if(NOT SP_APPLIED_ROBOT STREQUAL "" AND NOT SP_APPLIED_ROBOT STREQUAL ROBOT)
-    set(_reset_reason "兵种预设由 '${SP_APPLIED_ROBOT}' 切换为 '${ROBOT}'")
-  elseif(NOT SP_APPLIED_PRESET_HASH STREQUAL ""
-         AND NOT SP_APPLIED_PRESET_HASH STREQUAL _preset_hash)
-    set(_reset_reason "预设文件 cmake/presets/${ROBOT}.cmake 已改动")
-  endif()
-
-  if(NOT _reset_reason STREQUAL "")
-    # 清掉上一次预设写进 cache 的值，下面 include 时才会按当前预设重新写入。
-    message(STATUS "${_reset_reason}，重置其管理的开关")
-    message(STATUS "  注意：命令行里附带的 -DBUILD_xxx 覆盖也会被重置；如需要请再跑一次 cmake")
-    foreach(_v IN LISTS SP_PRESET_MANAGED)
-      unset(${_v} CACHE)
-    endforeach()
-  endif()
-
   include("${_preset}")
-  set(SP_APPLIED_ROBOT "${ROBOT}" CACHE INTERNAL "上一次应用过的兵种预设" FORCE)
-  set(SP_APPLIED_PRESET_HASH "${_preset_hash}" CACHE INTERNAL "上一次应用过的预设文件哈希" FORCE)
   message(STATUS "--------------------应用兵种预设: ${ROBOT}--------------------")
 endif()
-
-# ============================================================================
-# 功能开关
-# ============================================================================
-option(BUILD_AUTO_AIM       "自瞄核心"                            ON)
-option(BUILD_AUTO_BUFF      "打符"                                ON)
-option(BUILD_OMNIPERCEPTION "全向感知（哨兵）"                     ON)
-option(BUILD_NAV            "ROS2 通信（哨兵导航 / ROS2 仿真桥）"    ON)
-option(BUILD_SIM            "仿真接口（共享内存 / 仿真 IMU）"        OFF)
-option(BUILD_DEBUG          "调试可视化（rerun，需预先安装 SDK）"    OFF)
-option(BUILD_TESTS          "测试程序与调试工具"                    ON)
-option(BUILD_CALIBRATION    "标定程序"                             ON)
-
-# ---- 云台串口协议（编译期选择，见 io/gimbal/protocol.hpp）----
-#   standard  26 赛季标准协议（重装 / 轮腿步兵 / 狗洞步兵共用）
-#   sentry    标准协议的视觉帧 + 一条 nav 帧通道（同一个串口，另一种帧头）
-# 预设会自动带上对应值（见 cmake/presets/*.cmake）。
-set(GIMBAL_PROTOCOL "standard" CACHE STRING "云台串口协议")
-set_property(CACHE GIMBAL_PROTOCOL PROPERTY STRINGS standard sentry)
-
-# 反馈帧里带不带 yaw/pitch 稳态补偿偏置 —— 决定上行帧是 45 字节还是 43 字节。
-# 电控没实现这两个字节时必须关掉，否则整帧错位（症状：收不到帧或 CRC 一直失败）。
-option(GIMBAL_HAS_OFFSET "云台反馈帧里带 yaw/pitch 稳态补偿偏置" ON)
-
-# ---- 目标架构 / 推理后端（编译期定死，不做运行时切换）----
-#   x86     开发机 / NUC：OpenVINO（CPU / 核显）
-#   jetson  Jetson Nano 等 aarch64 + CUDA：TensorRT
-#   arm     预留，还没有对应的推理后端实现
-# 预设会自动带上对应的值（infantry3 = jetson，其余 = x86）。
-set(SP_ARCH "x86" CACHE STRING "目标架构：x86（OpenVINO）/ jetson（TensorRT）/ arm（未实现）")
-set_property(CACHE SP_ARCH PROPERTY STRINGS x86 jetson arm)
 
 # ---- 开关之间的依赖约束：早报错，别拖到链接阶段 ----
 if(BUILD_AUTO_BUFF AND NOT BUILD_AUTO_AIM)

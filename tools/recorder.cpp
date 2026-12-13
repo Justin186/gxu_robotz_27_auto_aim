@@ -3,6 +3,7 @@
 #include <fmt/chrono.h>
 
 #include <filesystem>
+#include <iostream>
 #include <sstream>
 #include <string>
 
@@ -17,7 +18,9 @@ Recorder::Recorder(double fps, double min_free_memory_ratio)
   stopped_(false),
   fps_(fps),
   min_free_memory_ratio_(min_free_memory_ratio),
-  queue_(1)
+  queue_(1, [this] {
+    if (!stopped_) ++dropped_frames_;
+  })
 {
   start_time_ = std::chrono::steady_clock::now();
   last_time_ = start_time_;
@@ -27,8 +30,6 @@ Recorder::Recorder(double fps, double min_free_memory_ratio)
   auto file_name = fmt::format("{:%Y-%m-%d_%H-%M-%S}", std::chrono::system_clock::now());
   text_path_ = fmt::format("{}/{}.txt", folder_path, file_name);
   video_path_ = fmt::format("{}/{}.avi", folder_path, file_name);
-
-  std::filesystem::create_directory(folder_path);
 }
 
 Recorder::~Recorder()
@@ -46,6 +47,9 @@ void Recorder::stop()
   if (saving_thread_.joinable()) saving_thread_.join();  // 等待视频保存线程结束
 
   if (!init_) return;
+  if (dropped_frames_ > 0) {
+    std::cerr << "[Recorder] 写盘队列已满，累计丢弃 " << dropped_frames_ << " 帧\n";
+  }
   text_writer_.close();
   video_writer_.release();
 }
@@ -115,10 +119,16 @@ void Recorder::record(
   check_memory();
   if (stopped_) return;
 
-  if (!init_) init(img);
-
   auto since_last = tools::delta_time(timestamp, last_time_);
   if (since_last < 1.0 / fps_) return;
+
+  if (!init_) {
+    init(img);
+    if (!init_) {
+      stopped_ = true;
+      return;
+    }
+  }
 
   last_time_ = timestamp;
   queue_.push({img, q, timestamp});
@@ -126,9 +136,26 @@ void Recorder::record(
 
 void Recorder::init(const cv::Mat & img)
 {
+  std::error_code error;
+  std::filesystem::create_directory(std::filesystem::path(text_path_).parent_path(), error);
+  if (error) {
+    std::cerr << "[Recorder] 无法创建录包目录 " << error.message() << '\n';
+    return;
+  }
+
   text_writer_.open(text_path_);
+  if (!text_writer_.is_open()) {
+    std::cerr << "[Recorder] 无法打开录包文件 " << text_path_ << '\n';
+    return;
+  }
+
   auto fourcc = cv::VideoWriter::fourcc('M', 'J', 'P', 'G');
-  video_writer_ = cv::VideoWriter(video_path_, fourcc, fps_, img.size());
+  if (!video_writer_.open(video_path_, fourcc, fps_, img.size())) {
+    std::cerr << "[Recorder] 无法打开录包文件 " << video_path_ << '\n';
+    text_writer_.close();
+    return;
+  }
+
   saving_thread_ = std::thread(&Recorder::save_to_file, this);  // 启动保存线程
   init_ = true;
 }

@@ -155,7 +155,7 @@ cmake --build --preset infantry4 -j$(nproc)
 `configs/infantry4.yaml`，按车号）和推理后端（`infantry3` 是 Nano，用 TensorRT；
 `infantry4` 是 NUC，用 OpenVINO）。
 
-新增兵种：往 `cmake/presets/` 丢一个 `<名字>.cmake` 即可，顶层会自动发现，`-DROBOT=<名字>` 立刻可用。
+新增兵种时，在 `cmake/presets/<名字>.cmake` 中用 `set(<开关> 值)` 设置开关。顶层会自动发现文件，`-DROBOT=<名字>` 即可选用。
 
 也可以用 `-DROBOT=xxx` 手动指定（等价）：
 
@@ -166,27 +166,21 @@ cmake --build build -j$(nproc)
 
 ### 功能开关
 
-命令行 `-D<开关>=ON/OFF` 优先于预设。
+所有 CMake 预设共用 `build/`。修改当前使用的 `cmake/presets/<兵种>.cmake` 后，正常构建时 CMake 会自动重新配置并采用文件里的新值。配置时会清除旧构建目录里残留的这些开关缓存。
+`ROBOT=custom` 使用下表的固定默认值，命令行 `-D` 无法覆盖这些开关。要调整开关，请选择并编辑一个预设文件。
 
-> 例外：下面两种情况会重置预设管理的开关（configure 时会打印提示），同一批 `-D`
-> 也会被一起清掉，做法都是**重置之后再补 `-D`**：
->
-> 1. 同一个 build 目录里**换了兵种**（`-DROBOT` 从 A 改成 B）；
-> 2. **改了 `cmake/presets/<兵种>.cmake`**。
->
-> 除此之外 `-D` 会一直粘在 `build/CMakeCache.txt` 里。第 2 条是专门加的：CMake 的
-> `set(X ... CACHE ...)` 遇到已存在的 cache 项会静默跳过，不处理的话改预设永远不生效；
-> 现在每次 configure 都比对预设文件的内容哈希，变了就把旧值清掉重新写。
+单配置生成器固定使用 `Release`。
+`BUILD_DEBUG` 控制 rerun 可视化。
 
-| 开关 | 默认 | 作用 |
+| 开关 | custom 默认值 | 作用 |
 |---|:-:|---|
 | `BUILD_AUTO_AIM` | ON | 自瞄核心（需要推理后端，见 `SP_ARCH`） |
 | `BUILD_AUTO_BUFF` | ON | 打符（需要推理后端 + Ceres） |
-| `BUILD_OMNIPERCEPTION` | OFF | 全向感知（哨兵） |
-| `BUILD_NAV` | OFF | ROS2 通信（哨兵导航 / ROS2 仿真桥） |
+| `BUILD_OMNIPERCEPTION` | ON | 全向感知（哨兵） |
+| `BUILD_NAV` | ON | ROS2 通信（哨兵导航 / ROS2 仿真桥） |
 | `BUILD_SIM` | OFF | 共享内存 + 仿真 IMU |
 | `BUILD_DEBUG` | OFF | rerun 可视化（需要 rerun_sdk） |
-| `BUILD_TESTS` | OFF | 测试与调试工具 |
+| `BUILD_TESTS` | ON | 测试与调试工具 |
 | `BUILD_CALIBRATION` | ON | 标定程序 |
 
 重依赖是按需查找的：不用打符就不找 Ceres，不开 ROS2 就不找 rclcpp，不开 rerun 就不找 rerun_sdk。
@@ -204,13 +198,7 @@ cmake --build build -j$(nproc)
 - `x86`：模型用 OpenVINO IR（`.xml` + `.bin`）或 `.onnx`
 - `jetson`：模型必须给 `.trt` / `.engine`；给 `.onnx` 也可以，程序启动时现场构建引擎（慢几十秒，但不挑 TensorRT 版本）
 - 两套架构的 yaml 差别只有 `yolov5_model_path` 这一项（见 `configs/infantry3.yaml` 里的注释）
-- 架构与兵种是两回事：`-DROBOT=` 管功能开关，`SP_ARCH` 管推理后端，互不影响
-
-```bash
-cmake -B build -DROBOT=infantry3                      # 等价于 -DSP_ARCH=jetson
-cmake -B build -DROBOT=infantry4                      # 等价于 -DSP_ARCH=x86
-cmake -B build -DROBOT=custom -DSP_ARCH=jetson        # 手动组合
-```
+- `-DROBOT=<兵种>` 选择预设，预设文件里的 `SP_ARCH` 指定推理后端
 
 #### 推理后端的代码组织
 
@@ -243,10 +231,6 @@ tasks/auto_aim/trt_infer.{hpp,cpp}   TensorRT 细节封装（pimpl，头文件�
 
 `GIMBAL_HAS_OFFSET` 会改变**上行帧长度**：带偏置 45 字节，不带 43 字节。
 **电控没实现那两个字节时必须关掉，否则整帧错位**（症状：收不到帧、或 CRC 一直校验失败）。
-
-```bash
-cmake -B build -DROBOT=infantry4 -DGIMBAL_HAS_OFFSET=OFF
-```
 
 ### 哨兵：额外构建 gxu_msgs
 
