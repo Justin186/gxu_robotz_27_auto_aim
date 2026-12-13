@@ -5,7 +5,7 @@
 #include <thread>
 
 #include <rclcpp/rclcpp.hpp>
-#include <sp_msgs/msg/rmuc_sentry_cmd.hpp>
+#include <gxu_msgs/msg/sentry_cmd.hpp>
 
 #include "io/ros2/ros2.hpp"
 #include "tools/exiter.hpp"
@@ -18,17 +18,17 @@ int main(int argc, char ** argv)
 
   // 假导航端：只负责往 sentry_cmd 发指令
   auto nav_node = std::make_shared<rclcpp::Node>("fake_nav");
-  auto publisher = nav_node->create_publisher<sp_msgs::msg::RMUCSentryCmd>("sentry_cmd", 10);
+  auto publisher = nav_node->create_publisher<gxu_msgs::msg::SentryCmd>("sentry_cmd", 10);
   std::thread([nav_node]() { rclcpp::spin(nav_node); }).detach();
 
   uint8_t posture = 1;
   for (int i = 0; i < 10 && !exiter.exit(); ++i) {
-    sp_msgs::msg::RMUCSentryCmd msg;
+    gxu_msgs::msg::SentryCmd msg;
     msg.cmd_posture = posture;
     publisher->publish(msg);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    tools::logger()->info("published posture={}  read back={}", posture, ros2.sentry_posture());
+    tools::logger()->info("published posture={}  read back={}", posture, ros2.sentry_cmd().cmd_posture);
 
     posture = (posture == 1) ? 2 : 1;
   }

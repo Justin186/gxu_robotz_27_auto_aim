@@ -22,8 +22,8 @@ assets/demo/
 sdk/
 
 # ---------- ROS2 消息包构建产物（用 colcon 生成，不入库） ----------
-sp_msgs_install/
-sp_msgs_build/
+gxu_msgs_install/
+gxu_msgs_build/
 log/
 
 # ---------- 编辑器缓存 ----------

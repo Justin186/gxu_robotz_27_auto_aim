@@ -1,5 +1,5 @@
-# enemy_color: "red"
-enemy_color: "blue"
+enemy_color: "red"
+# enemy_color: "blue"
 
 
 #####-----神经网络参数-----#####
@@ -38,7 +38,7 @@ usb_gain: 10 #0-96
 
 #####-----工业相机参数-----#####
 camera_name: "hikrobot"
-exposure_ms: 5
+exposure_ms: 1
 gain: 16.9
 vid_pid: "2bdf:0001"
 need_rotation: true
@@ -63,6 +63,7 @@ can_interface: "can0"
 
 #####-----云台参数-----#####
 com_port: "/dev/ttyACM0"
+crc_byte_order: big
 
 #####-----tracker参数-----#####
 min_detect_count: 5
@@ -71,7 +72,7 @@ outpost_max_temp_lost_count: 75
 
 #####-----aimer参数-----#####
 yaw_offset: 0 # degree -2.5
-pitch_offset: 3  # degree 2
+pitch_offset: 0  # degree 2
 # comming_angle: 55 # degree
 # leaving_angle: 20 # degree
 # left_yaw_offset: -1
@@ -92,20 +93,20 @@ defult_bullet_speed: 22 # m/s
 mode: 1 #哨兵
 
 #####-----工业相机标定参数-----#####
-R_gimbal2imubody: [1, 0, 0, 0, 1, 0,  0, 0, 1]
-# 重投影误差: 0.0787px
-camera_matrix: [2365.2292710685488, 0, 717.84874030069716, 0, 2365.2595057507042, 507.10051676922996, 0, 0, 1]
-distort_coeffs: [-0.053032056252978271, 0.12304744809762919, -0.00083306525109508019, 0.00044012934474125322, 0]
-# 相机同理想情况的偏角: yaw0.56 pitch1.05 roll0.41 degree
-R_camera2gimbal: [0, 0, 1, -1, 0, 0, 0, -1, 0]
-t_camera2gimbal: [0.10751, 0, 0.0815]
+R_gimbal2imubody: [-1, 0, 0, 0, -1, 0,  0, 0, 1]
+# 重投影误差: 0.0845px
+camera_matrix: [2365.2908627325724, 0, 721.08273271973235, 0, 2365.6807219228617, 515.01727386422908, 0, 0, 1]
+distort_coeffs: [-0.053264401892597228, 0.11569583917966719, -0.00062649186540444707, 0.00026478105249930076, 0]
+# 相机同理想情况的偏角: yaw1.94 pitch-1.53 roll-0.91 degree
+R_camera2gimbal: [-0.033401236641706245, -0.027257742840660092, 0.99907025420940099, -0.99931581236122369, -0.01497495869402421, -0.033818009653729449, 0.015882838399738478, -0.99951626603439747, -0.026738911290908662]
+t_camera2gimbal: [0.20376349589399936, 0.083185305577233221, 0.0072198960047801007]
 
 #####-----planner-----#####
-fire_thresh: 0.000001
+fire_thresh: 0.01
 
-max_yaw_acc: 50
+max_yaw_acc: 100
 Q_yaw: [9e6, 0]
-R_yaw: [1]
+R_yaw: [10]
 
 max_pitch_acc: 100
 Q_pitch: [9e6,0]

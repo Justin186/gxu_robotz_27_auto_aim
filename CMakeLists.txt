@@ -226,23 +226,22 @@ if(BUILD_NAV)
   set(rm_interfaces_DIR ${CMAKE_SOURCE_DIR}/rm_interfaces/share/rm_interfaces/cmake)
   find_package(rm_interfaces REQUIRED)
 
-  # ---- sp_msgs：本仓库的源码包，需要先用 colcon 构建（见 readme）----
-  # 生成物不入库；构造一次即可，之后改 .msg 再重跑那条 colcon 命令。
-  set(_local_sp_msgs_dir
-      "${CMAKE_SOURCE_DIR}/sp_msgs_install/sp_msgs/share/sp_msgs/cmake")
-  if(EXISTS "${_local_sp_msgs_dir}/sp_msgsConfig.cmake")
-    # 优先使用本仓库的 ROS2 消息，避免被外部旧版 sp_msgs 工作空间抢先找到。
-    set(sp_msgs_DIR "${_local_sp_msgs_dir}" CACHE PATH "本仓库 sp_msgs 的 CMake 配置目录" FORCE)
+  # ---- gxu_msgs：本仓库的 ROS2 消息源码包（2027 赛季决策/桥接/导航穿越链路）----
+  # 与导航侧 (git-alphabet/gxu_msgs) 完全一致，ROS2 类型才能匹配。
+  set(_local_gxu_msgs_dir
+      "${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs/share/gxu_msgs/cmake")
+  if(EXISTS "${_local_gxu_msgs_dir}/gxu_msgsConfig.cmake")
+    set(gxu_msgs_DIR "${_local_gxu_msgs_dir}" CACHE PATH "本仓库 gxu_msgs 的 CMake 配置目录" FORCE)
   else()
-    unset(sp_msgs_DIR CACHE)
+    unset(gxu_msgs_DIR CACHE)
   endif()
-  list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/sp_msgs_install/sp_msgs")
-  find_package(sp_msgs QUIET)
-  if(NOT sp_msgs_FOUND)
+  list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs")
+  find_package(gxu_msgs QUIET)
+  if(NOT gxu_msgs_FOUND)
     message(FATAL_ERROR
-      "找不到 sp_msgs。它是本仓库的源码包，请先构建：\n"
-      "  colcon build --packages-select sp_msgs --base-paths sp_msgs \\\n"
-      "               --install-base sp_msgs_install --build-base sp_msgs_build")
+      "找不到 gxu_msgs。它是本仓库的源码包，请先构建：\n"
+      "  colcon build --packages-select gxu_msgs --base-paths gxu_msgs \\\n"
+      "               --install-base gxu_msgs_install --build-base gxu_msgs_build")
   endif()
 
   message(STATUS "ROS2: 已启用导航通信相关代码")
@@ -442,7 +441,7 @@ if(BUILD_TESTS)
 
   # ---- 需要 ROS2 ----
   if(BUILD_NAV)
-    foreach(tgt publish_test subscribe_test topic_loop_test)
+    foreach(tgt subscribe_test topic_loop_test)
       add_executable(${tgt} tests/${tgt}.cpp)
       target_link_libraries(${tgt} ${OpenCV_LIBS} fmt::fmt tools io)
     endforeach()
@@ -456,12 +455,12 @@ if(BUILD_NAV)
   function(sp_link_ros2_rpath tgt)
     if(TARGET ${tgt})
       target_link_options(${tgt} PRIVATE "-Wl,-rpath,${CMAKE_SOURCE_DIR}/rm_interfaces/lib")
-      target_link_options(${tgt} PRIVATE "-Wl,-rpath,${CMAKE_SOURCE_DIR}/sp_msgs_install/sp_msgs/lib")
+      target_link_options(${tgt} PRIVATE "-Wl,-rpath,${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs/lib")
       # target_link_options(${tgt} PRIVATE "-Wl,--disable-new-dtags")
     endif()
   endfunction()
 
-  foreach(tgt publish_test subscribe_test topic_loop_test
+  foreach(tgt subscribe_test topic_loop_test
               sentry sentry_no_omni
               standard standard_mpc mt_auto_aim_debug
               auto_aim_sim auto_aim_sim_shm)

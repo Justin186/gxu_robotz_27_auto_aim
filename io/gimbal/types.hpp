@@ -75,32 +75,53 @@ struct GimbalCommand
 // ---------------------------------------------------------------------------
 struct NavCommand
 {
-  float linear_x = 0;
-  float linear_y = 0;
-  float linear_z = 0;
-  float angular_x = 0;
-  float angular_y = 0;
-  float angular_z = 0;
-  uint8_t move_mode = 0;  // 姿态：1=进攻 2=防御 3=移动
+  float vx = 0;                        // 前后速度 m/s，向前为正
+  float vy = 0;                        // 左右速度 m/s，向左为正
+  uint8_t cmd_posture = 0;             // 请求姿态 1攻/2防/3移
+  uint8_t cmd_enhance_stance = 0;      // 是否请求强化姿态
+  uint16_t cmd_allow_ammo_target = 0;  // 兑换发弹量目标（单调递增）
+  uint8_t cmd_trigger_remote_ammo = 0; // 远程兑弹次数（单调递增）
+  uint8_t cmd_trigger_remote_hp = 0;   // 远程兑血次数（单调递增）
 };
 
 struct NavFeedback
 {
-  uint8_t vulnerability_buff = 0;          // 机器人负防御增益
   uint16_t current_hp = 0;                 // 当前血量
   uint16_t shooter_17mm_barrel_heat = 0;   // 枪口热量
-  uint16_t projectile_allowance_17mm = 0;  // 剩余允许发弹量
-  uint8_t current_posture = 0;             // 当前姿态
-  uint16_t exchanged_ammo_total = 0;       // 累计成功兑换的允许发弹量
-  uint8_t game_progress = 0;               // 当前比赛阶段
-  uint16_t stage_remain_time = 0;          // 当前阶段剩余时间
-  uint16_t outpost_Hp = 0;                 // 前哨站血量
-  uint16_t base_Hp = 0;                    // 基地血量
-  float pos_x = 0;                         // 位置 x (米)
-  float pos_y = 0;                         // 位置 y (米)
-  uint16_t heat_limit = 0;                 // 枪口热量上限
+  uint16_t heat_limit = 0;                 // 热量上限
+  uint16_t projectile_allowance_17mm = 0;  // 允许发弹量（17mm）
+  uint8_t game_progress = 0;               // 比赛阶段
+  uint16_t stage_remain_time = 0;          // 阶段剩余时间 s
+  uint16_t exchanged_ammo_total = 0;       // 已兑换发弹量
+  float pos_x = 0;                         // 坐标 X m
+  float pos_y = 0;                         // 坐标 Y m
   float bullet_speed = 0;                  // 实测弹速 m/s
-  uint8_t valid = 0;                       // 底盘/裁判数据是否有效
+  uint8_t valid = 0;                       // 底盘数据是否有效
+  // ---- 决策扩展字段（帧 D 2026-12-08）----
+  uint8_t is_attacked = 0;                 // 是否受击
+  uint16_t cooling_buff = 0;               // 冷却增益 x/s
+  uint8_t recovery_buff = 0;               // 回血增益 %
+  uint8_t defence_buff = 0;                // 防御增益 %
+  uint8_t vuln_buff = 0;                   // 易伤 %
+  uint16_t attack_buff = 0;                // 攻击增益 %
+  uint16_t coins = 0;                      // 剩余金币
+  uint16_t fortress_ammo = 0;              // 堡垒允许发弹量
+  uint8_t remote_ammo_count = 0;           // 远程兑弹次数
+  uint8_t remote_heal_count = 0;           // 远程兑血次数
+  uint8_t current_posture = 0;             // 决策当前姿态
+  uint8_t enhanced_stance = 0;             // 强化姿态中
+  uint8_t out_of_combat = 0;               // 脱战
+};
+
+// 帧 F 赛制专属数据（前哨站/基地/中心增益区，按 game_type 区分 RMUL/RMUC）
+struct GameFeedback
+{
+  uint8_t game_type = 0;              // 1=RMUL 2=RMUC 0=未知
+  uint16_t outpost_hp = 0;            // RMUC：前哨站血量
+  uint16_t base_hp = 0;               // RMUC：基地血量
+  uint8_t enemy_outpost_status = 0;   // RMUC：敌方前哨站状态
+  uint8_t center_zone_status = 0;     // RMUL：中心增益区状态
+  uint8_t valid = 0;                  // 本帧是否可信
 };
 
 // 一次上行解析的输出。按帧的 RxKind 取对应那一半，另一半保持默认值。
@@ -108,6 +129,7 @@ struct RxOut
 {
   GimbalFeedback vision;
   NavFeedback nav;
+  GameFeedback game;
 };
 
 }  // namespace io

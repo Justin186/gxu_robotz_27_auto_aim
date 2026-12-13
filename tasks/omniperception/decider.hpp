@@ -18,9 +18,8 @@ namespace omniperception
 //
 // 27 赛季为两路侧向 USB 相机（左 / 右，主相机是海康、归自瞄用），这里不再持有
 // 相机、也不再自己跑 YOLO —— 检测由 Perceptron 在后台线程做，结果通过队列送过来。
-// 这三个方法都是纯函数（不读写任何可变成员），因此可以跨线程调用：
+// 这些方法都是纯函数（不读写任何可变成员），因此可以跨线程调用：
 //   decide       跑在控制线程
-//   get_target_info 跑在主线程
 class Decider
 {
 public:
@@ -32,10 +31,6 @@ public:
   // 单块装甲相对相机光轴的角度（度）
   Eigen::Vector2d delta_angle(
     const std::list<auto_aim::Armor> & armors, const std::string & camera) const;
-
-  // 发给导航的瞄准目标 (x, y, z, 装甲编号+1)
-  Eigen::Vector4d get_target_info(
-    const std::list<auto_aim::Armor> & armors, const std::list<auto_aim::Target> & targets) const;
 
 private:
   // 侧向 USB 相机实际使用的视场角（度），来自 yaml 的 new_fov_h / new_fov_v

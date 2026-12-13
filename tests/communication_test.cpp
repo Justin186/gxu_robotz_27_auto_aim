@@ -12,7 +12,6 @@
 //   fire <0|1>     开火开关
 //   vx <m/s>       底盘前后速度
 //   vy <m/s>       底盘左右速度
-//   wz <rad/s>     底盘旋转速度（小陀螺）
 //   mode <1|2|3>   底盘姿态：1=进攻 2=防御 3=移动
 //   stop           云台和底盘全部归零
 //   status         立即打印一帧反馈
@@ -42,7 +41,6 @@ const std::string keys =
 
 // 底盘速度安全上限，防止测试时顶到人或撞墙
 constexpr float kMaxLinear = 0.5f;  // m/s
-constexpr float kMaxAngular = 3.0f; // rad/s
 
 // 命令行按"度"输入，协议内部一律弧度
 constexpr float kDeg2Rad = 3.14159265358979323846f / 180.0f;
@@ -57,7 +55,6 @@ struct Command
   bool fire = false;
   float vx = 0;
   float vy = 0;
-  float wz = 0;
   uint8_t move_mode = 3;
 } cmd;
 
@@ -70,7 +67,6 @@ void print_help()
        "fire <0|1>     开火\n"
        "vx <m/s>       底盘前后速度（限幅 ±0.5）\n"
        "vy <m/s>       底盘左右速度（限幅 ±0.5）\n"
-       "wz <rad/s>     底盘旋转速度（限幅 ±3.0）\n"
        "mode <1|2|3>   底盘姿态 1=进攻 2=防御 3=移动\n"
        "stop           全部归零\n"
        "status         立即打印反馈\n"
@@ -107,9 +103,6 @@ bool handle_line(const std::string & line, io::Gimbal & gimbal)
   } else if (op == "vy") {
     iss >> cmd.vy;
     cmd.vy = std::clamp(cmd.vy, -kMaxLinear, kMaxLinear);
-  } else if (op == "wz") {
-    iss >> cmd.wz;
-    cmd.wz = std::clamp(cmd.wz, -kMaxAngular, kMaxAngular);
   } else if (op == "mode") {
     int v = 3;
     iss >> v;
@@ -121,7 +114,6 @@ bool handle_line(const std::string & line, io::Gimbal & gimbal)
     cmd.fire = false;
     cmd.vx = 0;
     cmd.vy = 0;
-    cmd.wz = 0;
   } else if (op == "status") {
     print_status(gimbal);
   } else {
@@ -215,23 +207,18 @@ int main(int argc, char ** argv)
     // 导航帧：10Hz
     if (now - t_last_nav >= 100ms) {
       t_last_nav = now;
-      float vx, vy, wz;
+      float vx, vy;
       uint8_t move_mode;
       {
         std::lock_guard<std::mutex> lock(cmd.m);
         vx = cmd.vx;
         vy = cmd.vy;
-        wz = cmd.wz;
         move_mode = cmd.move_mode;
       }
       io::NavCommand nav;
-      nav.linear_x = vx;
-      nav.linear_y = vy;
-      nav.linear_z = 0;
-      nav.angular_x = 0;
-      nav.angular_y = 0;
-      nav.angular_z = wz;
-      nav.move_mode = move_mode;
+      nav.vx = vx;
+      nav.vy = vy;
+      nav.cmd_posture = move_mode;
       gimbal.send_nav(nav);
     }
 

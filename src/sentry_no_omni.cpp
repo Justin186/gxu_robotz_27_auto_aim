@@ -78,22 +78,6 @@ void draw_armors(cv::Mat & img, const std::list<auto_aim::Armor> & armors)
   }
 }
 
-// 发给导航的瞄准目标 (x, y, z, 装甲编号+1)，等价于 Decider::get_target_info，
-// 只是不依赖侧向相机，因此搬到这里、去掉对 omniperception 的链接
-Eigen::Vector4d target_info(
-  const std::list<auto_aim::Armor> & armors, const std::list<auto_aim::Target> & targets)
-{
-  if (armors.empty() || targets.empty()) return Eigen::Vector4d::Zero();
-
-  const auto & target = targets.front();
-  for (const auto & armor : armors) {
-    if (armor.name != target.name) continue;
-    return Eigen::Vector4d{
-      armor.xyz_in_gimbal[0], armor.xyz_in_gimbal[1], 1,
-      static_cast<double>(armor.name) + 1};  // 避免歧义 +1（详见通信协议）
-  }
-  return Eigen::Vector4d::Zero();
-}
 }  // namespace
 
 const std::string keys =
@@ -168,7 +152,6 @@ int main(int argc, char * argv[])
   target_queue.push(std::nullopt);
 
   std::atomic<bool> quit{false};
-  std::atomic<bool> is_detect_enemy{false};
 
   // ---------------- 控制线程（100Hz）----------------
   auto plan_thread = std::thread([&] {
@@ -224,15 +207,11 @@ int main(int argc, char * argv[])
     while (!quit) {
       auto now = std::chrono::steady_clock::now();
 
-      // 导航 → 电控
+      // 导航 → 电控（底盘速度）
       io::NavCommand nav;
       if (auto cmd = ros2.cmd_vel()) {
-        nav.linear_x = cmd->linear.x;
-        nav.linear_y = cmd->linear.y;
-        nav.linear_z = cmd->linear.z;
-        nav.angular_x = cmd->angular.x;
-        nav.angular_y = cmd->angular.y;
-        nav.angular_z = cmd->angular.z;
+        nav.vx = cmd->linear.x;
+        nav.vy = cmd->linear.y;
         last_nav = nav;
         last_rx = now;
       } else if (std::chrono::duration<double>(now - last_rx).count() < kNavTimeoutSec) {
@@ -241,11 +220,18 @@ int main(int argc, char * argv[])
       }
       // 超时则保持全零 = 停车
 
-      nav.move_mode = ros2.sentry_posture();
+      // 决策指令（sentry_cmd → 帧 B）
+      auto sentry_cmd = ros2.sentry_cmd();
+      nav.cmd_posture = sentry_cmd.cmd_posture;
+      nav.cmd_enhance_stance = sentry_cmd.cmd_enhance_stance;
+      nav.cmd_allow_ammo_target = sentry_cmd.cmd_allow_ammo_target;
+      nav.cmd_trigger_remote_ammo = sentry_cmd.cmd_trigger_remote_ammo;
+      nav.cmd_trigger_remote_hp = sentry_cmd.cmd_trigger_remote_hp;
+
       gimbal.send_nav(nav);
 
-      // 电控 → 导航
-      ros2.publish_referee(gimbal.nav_state(), is_detect_enemy.load());
+      // 电控 → 导航（裁判/决策 + 赛制数据）
+      ros2.publish_referee(gimbal.nav_state(), gimbal.game_state());
 
       std::this_thread::sleep_for(kNavPeriod);
     }
@@ -269,12 +255,6 @@ int main(int argc, char * argv[])
       target_queue.push(targets.front());
     else
       target_queue.push(std::nullopt);
-
-    // 给导航的"是否发现敌人"，取 tracker 的结果而不是单帧观测，更稳定
-    is_detect_enemy.store(!targets.empty());
-
-    // 发往导航：当前瞄准目标
-    ros2.publish_target(target_info(armors, targets), !targets.empty());
 
     if (display || use_rerun) {
       cv::Mat view = img.clone();

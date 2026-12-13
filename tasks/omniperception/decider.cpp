@@ -48,21 +48,4 @@ Eigen::Vector2d Decider::delta_angle(
   return Eigen::Vector2d::Zero();
 }
 
-Eigen::Vector4d Decider::get_target_info(
-  const std::list<auto_aim::Armor> & armors, const std::list<auto_aim::Target> & targets) const
-{
-  if (armors.empty() || targets.empty()) return Eigen::Vector4d::Zero();
-
-  const auto & target = targets.front();
-
-  for (const auto & armor : armors) {
-    if (armor.name != target.name) continue;
-    return Eigen::Vector4d{
-      armor.xyz_in_gimbal[0], armor.xyz_in_gimbal[1], 1,
-      static_cast<double>(armor.name) + 1};  // 避免歧义 +1（详见通信协议）
-  }
-
-  return Eigen::Vector4d::Zero();
-}
-
 }  // namespace omniperception

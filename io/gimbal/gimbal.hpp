@@ -81,6 +81,15 @@ public:
     return nav_state_;
   }
 
+  // 最近一帧赛制专属数据（前哨站 / 基地 / 中心增益区）
+  template <
+    typename P = GimbalProtocol, typename = std::enable_if_t<P::has_nav>>
+  GameFeedback game_state() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return game_state_;
+  }
+
   // 下发底盘速度指令
   template <
     typename P = GimbalProtocol, typename = std::enable_if_t<P::has_nav>>
@@ -107,6 +116,7 @@ private:
   GimbalMode mode_ = GimbalMode::IDLE;
   GimbalState state_;
   NavFeedback nav_state_;
+  GameFeedback game_state_;
 
   // 不同电控的 CRC 字节序可能不一样，由 config 里的 crc_byte_order 指定
   tools::CrcByteOrder crc_order_ = tools::CrcByteOrder::Little;

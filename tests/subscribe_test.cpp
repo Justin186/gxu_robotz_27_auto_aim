@@ -19,8 +19,8 @@ int main(int argc, char ** argv)
         v->linear.y, v->linear.z, v->angular.x, v->angular.y, v->angular.z);
     }
 
-    if (auto posture = ros2.sentry_posture(); posture != 0) {
-      tools::logger()->info("sentry posture: {}", posture);
+    if (auto cmd = ros2.sentry_cmd(); cmd.cmd_posture != 0) {
+      tools::logger()->info("sentry posture: {}", cmd.cmd_posture);
     }
 
     std::this_thread::sleep_for(std::chrono::milliseconds(500));

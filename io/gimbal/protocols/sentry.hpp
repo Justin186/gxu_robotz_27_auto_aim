@@ -12,92 +12,112 @@
 namespace io
 {
 // ---------------------------------------------------------------------------
-// 27 赛季哨兵协议 v1.2（以云台侧 vision_comm.c/h 为准，见仓库根目录 p.md）
+// 27 赛季哨兵协议（以电控端 vision_comm.h V1.1.0 为准）
 //
-//   同一串口四帧，按帧头区分，全部 CRC16（0x1021 / 0xFFFF / 不反射，小端存放）：
+//   同一串口五帧，按帧头区分，全部 CRC16（0x1021 / 0xFFFF / 不反射，小端存放）：
 //     帧 A  视觉 → 云台  自瞄解       29 B  'S' 'P'
-//     帧 B  视觉 → 云台  导航速度     28 B  0xA5
-//     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'   500 Hz
-//     帧 D  云台 → 视觉  裁判数据转发 37 B  0xB5 0xA5  100 Hz
-//
-//   与旧协议（26 赛季标准视觉帧 45/43 B，'S' 'P'）的区别：
-//     - 帧 C 帧头改为 'G' 'S'，长度 45/43 → 52
-//     - 帧 C 的 mode 改为 state 位域；稳态补偿偏置两个字节被去掉，
-//       新增 p1/p2 关节角与 posture，四元数 q 移到帧尾
-//     - 帧 A 的 mode 由 0/1/2 改为 VF_MODE_* 位域
-//     - 帧 D 由 29 → 37 字节，新增 heat_limit / bullet_speed / valid
-//
-//   注意：哨兵 v1.2 完全独立，不复用 / 不 include StandardProtocol，
-//   标准协议（重装 / 步兵）保持 26 赛季 45/43 字节不变。
+//     帧 B  视觉 → 云台  导航+决策     20 B  0xA5
+//     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'
+//     帧 D  云台 → 视觉  裁判/决策     64 B  0xB5 0xA5
+//     帧 F  云台 → 视觉  赛制专属     14 B  'S' 'G'
 // ---------------------------------------------------------------------------
 
 // 帧 A mode 位域（视觉 → 云台）
-enum VfModeBit : uint8_t
+enum : uint8_t
 {
-  VF_MODE_AIM         = 1 << 0,  // 开启自瞄
-  VF_MODE_P1_VERTICAL = 1 << 1,  // 大 p 竖直（瞄准）；0 = 大 p 水平（过洞）
-  VF_MODE_FRIC_ON     = 1 << 3,  // 摩擦轮起转
-  VF_MODE_LOADER_ON   = 1 << 4,  // 允许拨弹
-  VF_MODE_ZERO        = 1 << 5,  // 锁住当前朝向
+  VF_MODE_AIM          = 1 << 0,  // 开启自瞄（大 y/小 y/小 p 跟随视觉）
+  // bit1~2：姿态指令（2 位）
+  VF_MODE_STANCE_SHIFT = 1,
+  VF_MODE_STANCE_MASK  = 3 << VF_MODE_STANCE_SHIFT,
+  VF_STANCE_HOLD             = 0,  // 保持当前姿态
+  VF_STANCE_NORMAL           = 1,  // 恢复普通姿态（大 p 竖直）
+  VF_STANCE_TRAVERSE_ATTACK  = 2,  // 进攻过洞（大 p 水平）
+  VF_STANCE_TRAVERSE_DEFEND  = 3,  // 防御过洞
+  VF_MODE_FRIC_ON      = 1 << 3,  // 摩擦轮起转
+  VF_MODE_LOADER_ON    = 1 << 4,  // 允许拨弹
+  VF_MODE_ZERO         = 1 << 5,  // 锁住当前朝向
+  VF_MODE_SCAN_STOP    = 1 << 6,  // 1=停止扫描；0=开启扫描（反逻辑）
 };
 
-// 帧 C state 位域（云台 → 视觉）
-enum VfStateBit : uint8_t
+// 帧 C state：状态编号 0~5（不是位域），取值见电控端 vf_c_t.state 注释
+enum VfState : uint8_t
 {
-  VF_STATE_AIMING        = 1 << 0,  // 瞄准中
-  VF_STATE_P1_VERTICAL   = 1 << 1,  // 大 p 竖直到位
-  VF_STATE_TRANSITING    = 1 << 2,  // 过渡中（大 p 在动）
-  VF_STATE_SHOOT_READY   = 1 << 3,  // 射击就绪（摩擦轮到速）
-  VF_STATE_FAULT         = 1 << 4,  // 故障
-  VF_STATE_AIM_READY     = 1 << 5,  // 瞄准就绪
-  VF_STATE_HOLE_READY    = 1 << 6,  // 过洞就绪（大 p 已水平）
-  VF_STATE_POSTURE_READY = 1 << 7,  // 姿态可请求（不在过渡中）
+  VF_STATE_AIM_READY   = 0,  // 瞄准就绪
+  VF_STATE_HOLE_READY  = 1,  // 过洞就绪
+  VF_STATE_TRANSITING  = 2,  // 过渡中
+  VF_STATE_SHOOT_READY = 3,  // 射击就绪
+  VF_STATE_SCANNING    = 4,  // 扫描中
+  VF_STATE_FAULT       = 5,  // 故障
 };
 
 struct SentryProtocol
 {
-  static constexpr bool has_offset = false;  // v1.2 无稳态补偿偏置
+  static constexpr bool has_offset = false;  // 哨兵无稳态补偿偏置
   static constexpr bool has_nav = true;
-  static constexpr const char * name() { return "sentry-v1.2"; }
+  static constexpr const char * name() { return "sentry-v1.1"; }
 
   // 帧 C：云台 → 视觉（状态回传，52 B）
   struct __attribute__((packed)) RxFrame
   {
     uint8_t head[2] = {'G', 'S'};
-    uint8_t state;          // VfStateBit 位域
+    uint8_t state;          // 状态编号 0~5（VfState）
     float yaw;
     float pitch;
     float yaw_vel;
     float pitch_vel;
     float p1_angle;         // 大 p 关节角
     float p2_angle;         // 小 p 关节角
-    float bullet_speed;
-    uint16_t bullet_count;  // 允许发弹量，0xFFFF = 未知
-    uint8_t posture;        // 1 攻 / 2 防 / 3 移
-    float q[4];             // 四元数 w,x,y,z
+    float bullet_speed;     // 弹丸初速 m/s
+    uint16_t bullet_count;  // 剩余允许发弹量
+    uint8_t posture;        // 规则姿态 1 攻 / 2 防 / 3 移
+    float q[4];             // 姿态四元数 w,x,y,z
     uint16_t crc16;
   };
 
-  // 帧 D：云台 → 视觉（裁判数据转发，37 B）
+  // 帧 D：云台 → 视觉（裁判/决策，64 B）
   struct __attribute__((packed)) NavRx
   {
     uint8_t head[2] = {0xB5, 0xA5};
-    uint8_t vulnerability;
     uint16_t hp;
     uint16_t heat;
     uint16_t heat_limit;
     uint16_t ammo;
-    uint8_t posture;
     uint8_t stage;
     uint16_t remain_s;
     uint16_t exchanged_ammo;
-    uint16_t outpost_hp;
-    uint16_t base_hp;
     float pos_x;
     float pos_y;
     float bullet_speed;
     uint8_t valid;
-    uint8_t reserved;
+    // ---- 决策扩展字段（2026-12-08）----
+    uint8_t is_attacked;
+    uint16_t cooling_buff;
+    uint8_t recovery_buff;
+    uint8_t defence_buff;
+    uint8_t vuln_buff;
+    uint16_t attack_buff;
+    uint16_t coins;
+    uint16_t fortress_ammo;
+    uint8_t remote_ammo_count;
+    uint8_t remote_heal_count;
+    uint8_t decision_posture;
+    uint8_t enhanced_stance;
+    uint8_t out_of_combat;
+    uint8_t reserved[17];
+    uint16_t crc16;
+  };
+
+  // 帧 F：云台 → 视觉（赛制专属，14 B）
+  struct __attribute__((packed)) GameRx
+  {
+    uint8_t head[2] = {'S', 'G'};
+    uint8_t game_type;          // 1=RMUL 2=RMUC 0=未知
+    uint16_t outpost_hp;        // RMUC：前哨站血量
+    uint16_t base_hp;           // RMUC：基地血量
+    uint8_t enemy_outpost_status;  // RMUC：敌方前哨站状态
+    uint8_t center_zone_status;    // RMUL：中心增益区状态
+    uint8_t valid;
+    uint8_t reserved[2];
     uint16_t crc16;
   };
 
@@ -105,7 +125,7 @@ struct SentryProtocol
   struct __attribute__((packed)) TxFrame
   {
     uint8_t head[2] = {'S', 'P'};
-    uint8_t mode;  // VfModeBit 位域
+    uint8_t mode;  // VF_MODE_* 位域
     float yaw;
     float yaw_vel;
     float yaw_acc;
@@ -115,32 +135,35 @@ struct SentryProtocol
     uint16_t crc16;
   };
 
-  // 帧 B：视觉 → 云台（导航速度，28 B）
+  // 帧 B：视觉 → 云台（导航 + 决策，20 B）
   struct __attribute__((packed)) NavTx
   {
     uint8_t head = 0xA5;
     float vx;
     float vy;
-    float vz;
-    float ax;  // 恒 0
-    float ay;  // 恒 0
-    float wz;  // 旋转角速度
-    uint8_t posture;
+    uint8_t cmd_posture;             // 请求姿态 1攻/2防/3移
+    uint8_t cmd_enhance_stance;      // 是否请求强化姿态
+    uint16_t cmd_allow_ammo_target;  // 兑换发弹量目标
+    uint8_t cmd_trigger_remote_ammo; // 远程兑弹次数
+    uint8_t cmd_trigger_remote_hp;   // 远程兑血次数
+    uint8_t reserved[3];
     uint16_t crc16;
   };
 
-  static_assert(sizeof(RxFrame) == 52, "哨兵 v1.2 帧 C 必须是 52 字节");
-  static_assert(sizeof(NavRx) == 37, "哨兵 v1.2 帧 D 必须是 37 字节");
-  static_assert(sizeof(TxFrame) == 29, "哨兵 v1.2 帧 A 必须是 29 字节");
-  static_assert(sizeof(NavTx) == 28, "哨兵 v1.2 帧 B 必须是 28 字节");
+  static_assert(sizeof(RxFrame) == 52, "帧 C 必须是 52 字节");
+  static_assert(sizeof(NavRx) == 64, "帧 D 必须是 64 字节");
+  static_assert(sizeof(GameRx) == 14, "帧 F 必须是 14 字节");
+  static_assert(sizeof(TxFrame) == 29, "帧 A 必须是 29 字节");
+  static_assert(sizeof(NavTx) == 20, "帧 B 必须是 20 字节");
 
   static constexpr size_t max_frame_size = 64;
 
   static constexpr RxFrameSpec rx_frames[] = {
     {'G', 'S', sizeof(RxFrame), RxKind::Vision},
     {0xB5, 0xA5, sizeof(NavRx), RxKind::Nav},
+    {'S', 'G', sizeof(GameRx), RxKind::Game},
   };
-  static constexpr size_t rx_frame_count = 2;
+  static constexpr size_t rx_frame_count = 3;
 
   static bool rx_check(const RxFrameSpec & spec, const uint8_t * frame, tools::CrcByteOrder order)
   {
@@ -165,29 +188,52 @@ struct SentryProtocol
       fb.bullet_count = f.bullet_count;
       fb.posture = f.posture;
       fb.state = f.state;
-      // v1.2 帧 C 没有 mode：哨兵业务不依赖 GimbalMode，保持默认 IDLE 即可
       return;
     }
 
-    NavRx f;
+    if (spec.kind == RxKind::Nav) {
+      NavRx f;
+      std::memcpy(&f, frame, sizeof(f));
+
+      auto & nf = out.nav;
+      nf.current_hp = f.hp;
+      nf.shooter_17mm_barrel_heat = f.heat;
+      nf.heat_limit = f.heat_limit;
+      nf.projectile_allowance_17mm = f.ammo;
+      nf.game_progress = f.stage;
+      nf.stage_remain_time = f.remain_s;
+      nf.exchanged_ammo_total = f.exchanged_ammo;
+      nf.pos_x = f.pos_x;
+      nf.pos_y = f.pos_y;
+      nf.bullet_speed = f.bullet_speed;
+      nf.valid = f.valid;
+      nf.is_attacked = f.is_attacked;
+      nf.cooling_buff = f.cooling_buff;
+      nf.recovery_buff = f.recovery_buff;
+      nf.defence_buff = f.defence_buff;
+      nf.vuln_buff = f.vuln_buff;
+      nf.attack_buff = f.attack_buff;
+      nf.coins = f.coins;
+      nf.fortress_ammo = f.fortress_ammo;
+      nf.remote_ammo_count = f.remote_ammo_count;
+      nf.remote_heal_count = f.remote_heal_count;
+      nf.current_posture = f.decision_posture;
+      nf.enhanced_stance = f.enhanced_stance;
+      nf.out_of_combat = f.out_of_combat;
+      return;
+    }
+
+    // RxKind::Game（帧 F）
+    GameRx f;
     std::memcpy(&f, frame, sizeof(f));
 
-    auto & nf = out.nav;
-    nf.vulnerability_buff = f.vulnerability;
-    nf.current_hp = f.hp;
-    nf.shooter_17mm_barrel_heat = f.heat;
-    nf.heat_limit = f.heat_limit;
-    nf.projectile_allowance_17mm = f.ammo;
-    nf.current_posture = f.posture;
-    nf.game_progress = f.stage;
-    nf.stage_remain_time = f.remain_s;
-    nf.exchanged_ammo_total = f.exchanged_ammo;
-    nf.outpost_Hp = f.outpost_hp;
-    nf.base_Hp = f.base_hp;
-    nf.pos_x = f.pos_x;
-    nf.pos_y = f.pos_y;
-    nf.bullet_speed = f.bullet_speed;
-    nf.valid = f.valid;
+    auto & gf = out.game;
+    gf.game_type = f.game_type;
+    gf.outpost_hp = f.outpost_hp;
+    gf.base_hp = f.base_hp;
+    gf.enemy_outpost_status = f.enemy_outpost_status;
+    gf.center_zone_status = f.center_zone_status;
+    gf.valid = f.valid;
   }
 
   static constexpr size_t tx_frame_size = sizeof(TxFrame);
@@ -197,7 +243,8 @@ struct SentryProtocol
     TxFrame f{};
     f.mode = 0;
     if (cmd.control) f.mode |= VF_MODE_AIM;
-    f.mode |= VF_MODE_P1_VERTICAL;  // 视觉默认大 p 竖直（瞄准）
+    f.mode |= static_cast<uint8_t>(VF_STANCE_NORMAL << VF_MODE_STANCE_SHIFT);  // 普通姿态（大 p 竖直）
+    f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
     if (cmd.fire) {
       f.mode |= VF_MODE_FRIC_ON;
       f.mode |= VF_MODE_LOADER_ON;
@@ -218,13 +265,13 @@ struct SentryProtocol
   static void tx_encode_nav(const NavCommand & cmd, uint8_t * frame, tools::CrcByteOrder order)
   {
     NavTx f{};
-    f.vx = cmd.linear_x;
-    f.vy = cmd.linear_y;
-    f.vz = cmd.linear_z;
-    f.ax = 0;  // 协议里恒 0
-    f.ay = 0;  // 协议里恒 0
-    f.wz = cmd.angular_z;
-    f.posture = cmd.move_mode;
+    f.vx = cmd.vx;
+    f.vy = cmd.vy;
+    f.cmd_posture = cmd.cmd_posture;
+    f.cmd_enhance_stance = cmd.cmd_enhance_stance;
+    f.cmd_allow_ammo_target = cmd.cmd_allow_ammo_target;
+    f.cmd_trigger_remote_ammo = cmd.cmd_trigger_remote_ammo;
+    f.cmd_trigger_remote_hp = cmd.cmd_trigger_remote_hp;
 
     tools::put_crc16(reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order);
     std::memcpy(frame, &f, sizeof(f));

@@ -15,9 +15,9 @@ void usage(const char * program)
 {
   std::cerr
     << "用法: " << program
-    << " <串口> <linear_x> <linear_y> <linear_z> <angular_x> <angular_y> <angular_z>"
-       " <move_mode> [baudrate] [rate_hz] [little|big]\n"
-    << "示例: " << program << " /dev/ttyACM0 0 0 0 0 0 0 3 115200 20 little\n";
+    << " <串口> <vx> <vy> <cmd_posture> <cmd_enhance_stance> <cmd_allow_ammo_target>"
+       " <cmd_trigger_remote_ammo> <cmd_trigger_remote_hp> [baudrate] [rate_hz] [little|big]\n"
+    << "示例: " << program << " /dev/ttyACM0 0 0 3 0 0 0 0 115200 20 little\n";
 }
 
 template <typename T>
@@ -45,15 +45,15 @@ int main(int argc, char ** argv)
 
   try {
     io::NavCommand command;
-    command.linear_x = parse<float>(argv[2], "linear_x");
-    command.linear_y = parse<float>(argv[3], "linear_y");
-    command.linear_z = parse<float>(argv[4], "linear_z");
-    command.angular_x = parse<float>(argv[5], "angular_x");
-    command.angular_y = parse<float>(argv[6], "angular_y");
-    command.angular_z = parse<float>(argv[7], "angular_z");
-    command.move_mode = parse<uint8_t>(argv[8], "move_mode");
-    if (command.move_mode < 1 || command.move_mode > 3) {
-      throw std::invalid_argument("move_mode 必须是 1、2 或 3");
+    command.vx = parse<float>(argv[2], "vx");
+    command.vy = parse<float>(argv[3], "vy");
+    command.cmd_posture = parse<uint8_t>(argv[4], "cmd_posture");
+    command.cmd_enhance_stance = parse<uint8_t>(argv[5], "cmd_enhance_stance");
+    command.cmd_allow_ammo_target = parse<uint16_t>(argv[6], "cmd_allow_ammo_target");
+    command.cmd_trigger_remote_ammo = parse<uint8_t>(argv[7], "cmd_trigger_remote_ammo");
+    command.cmd_trigger_remote_hp = parse<uint8_t>(argv[8], "cmd_trigger_remote_hp");
+    if (command.cmd_posture < 1 || command.cmd_posture > 3) {
+      throw std::invalid_argument("cmd_posture 必须是 1、2 或 3");
     }
 
     uint32_t baudrate = argc >= 10 ? parse<uint32_t>(argv[9], "baudrate") : 115200;

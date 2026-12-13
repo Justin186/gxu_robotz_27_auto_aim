@@ -53,7 +53,7 @@ sudo apt install -y git g++ cmake libopencv-dev libfmt-dev libeigen3-dev \
 | 开关 | 额外依赖 |
 |---|---|
 | `BUILD_DEBUG=ON` | rerun_sdk（**系统安装**，CMake 用 `find_package` 找，装法见下） |
-| `BUILD_NAV=ON` | ROS2 humble + `sp_msgs`（构建方式见下） |
+| `BUILD_NAV=ON` | ROS2 humble + `gxu_msgs`（构建方式见下） |
 | `BUILD_AUTO_BUFF=ON` | [Ceres](http://ceres-solver.org/installation.html) |
 
 > ⚠️ 目前 5 个预设**默认都开了 `BUILD_DEBUG`**，所以都需要先装好 rerun_sdk。
@@ -248,30 +248,36 @@ tasks/auto_aim/trt_infer.{hpp,cpp}   TensorRT 细节封装（pimpl，头文件�
 cmake -B build -DROBOT=infantry4 -DGIMBAL_HAS_OFFSET=OFF
 ```
 
-### 哨兵：额外构建 sp_msgs
+### 哨兵：额外构建 gxu_msgs
 
-`sp_msgs` 是本仓库的 ROS2 消息源码包，**生成物不入库**，第一次用（或改了 `.msg`）需要先构建：
+哨兵的 ROS2 话题统一用本仓库的 `gxu_msgs` 源码消息包，**生成物不入库**，第一次用
+（或改了 `.msg`）需要先构建：
+
+- `gxu_msgs`：与导航侧 `git-alphabet/gxu_msgs` 完全一致。裁判系统话题
+  （`game_status` / `robot_status` / `robot_buff` / `rmuc_field_status` /
+  `sentry_decision_status` / `sentry_cmd`）都用它，话题契约见 `gxu_msgs/README.md`。
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --packages-select sp_msgs --base-paths sp_msgs \
-             --install-base sp_msgs_install --build-base sp_msgs_build
+colcon build --packages-select gxu_msgs --base-paths gxu_msgs \
+             --install-base gxu_msgs_install --build-base gxu_msgs_build
 ```
 
 然后加载本仓库生成的消息环境：
 
 ```bash
-source sp_msgs_install/setup.bash
+source gxu_msgs_install/setup.bash
 ```
 
-不要让旧的外部 `sp_msgs` 工作空间覆盖本仓库的消息包。若之前配置过旧工作空间，
-建议删除哨兵构建目录后重新配置：
+> 如果之前按旧方式构建过 `sp_msgs_install` / `sp_msgs_build`，删掉它们并删除哨兵
+> 构建目录后重新配置：
+>
+> ```bash
+> rm -rf sp_msgs_install sp_msgs_build gxu_msgs_install gxu_msgs_build build-sentry
+> ```
 
-```bash
-rm -rf build-sentry
-```
-
-没构建本仓库的 `sp_msgs` 时，CMake 会直接失败并打印上面这条命令。
+不要让旧的外部消息工作空间覆盖本仓库的消息包。没构建本仓库的 `gxu_msgs` 时，
+CMake 会直接失败并打印上面的命令。
 
 ## 运行
 
