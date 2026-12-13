@@ -309,6 +309,12 @@ if(BUILD_SIM)
   add_executable(auto_aim_sim_shm src/auto_aim_sim_shm.cpp)
   target_link_libraries(auto_aim_sim_shm ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 
+  # 标定采图（仿真版）：图像与云台姿态都来自共享内存，真机版是 capture_gimbal。
+  # 挂在 BUILD_SIM 而不是 BUILD_CALIBRATION —— sim 预设默认关标定程序，
+  # 但这个工具本来就是仿真调试用的。
+  add_executable(capture_gimbal_sim calibration/capture_gimbal_sim.cpp)
+  target_link_libraries(capture_gimbal_sim ${OpenCV_LIBS} fmt::fmt tools io)
+
   if(BUILD_NAV)
     add_executable(auto_aim_sim src/auto_aim_sim.cpp)
     target_link_libraries(auto_aim_sim ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
@@ -365,8 +371,8 @@ if(BUILD_CALIBRATION)
   target_link_libraries(split_video ${OpenCV_LIBS} fmt::fmt tools)
   target_link_libraries(ypr_to_rotation_matrix ${OpenCV_LIBS} fmt::fmt tools)
 
-  # capture_gimbal 用真相机 + 真云台（configs/calibration.yaml），与仿真无关。
-  # 26 赛季 sim 分支曾把它改成读共享内存，这里恢复成 main 的版本。
+  # capture_gimbal 用真相机 + 真云台（configs/calibration.yaml）。
+  # 仿真版是另一个文件 calibration/capture_gimbal_sim.cpp，挂在 BUILD_SIM 下。
   add_executable(capture_gimbal calibration/capture_gimbal.cpp)
   target_link_libraries(capture_gimbal ${OpenCV_LIBS} fmt::fmt tools io)
 endif()

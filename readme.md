@@ -145,7 +145,7 @@ cmake --build --preset infantry4 -j$(nproc)
 | `infantry3`（步兵3，狗洞步兵 / Jetson Nano） | ✓ | | | | | ✓ | ✓ | ✓ | standard | TensorRT |
 | `infantry4`（步兵4，42mm 轮腿） | ✓ | | | | | ✓ | ✓ | ✓ | standard | OpenVINO |
 | `sentry`（哨兵 42mm） | ✓ | ✓ | ✓ | | | ✓ | ✓ | ✓ | sentry | OpenVINO |
-| `sim`（仿真） | ✓ | | | | ✓ | ✓ | | | standard | OpenVINO |
+| `sim`（仿真） | ✓ | | | | ✓ | ✓ | | ✓ | standard | OpenVINO |
 | `dev`（开发机） | ✓ | | | | | ✓ | ✓ | | standard | OpenVINO |
 
 > `sentry` 的 `BUILD_NAV` 目前是**关的**（开发机上没装 ROS2）。真要编 `sentry` 程序时，
