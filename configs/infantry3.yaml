@@ -10,7 +10,7 @@ yolov8_model_path: assets/yolov8.xml
 # 步兵3 是 Jetson Nano（SP_ARCH=jetson，TensorRT），不能用 OpenVINO 的 .xml/.bin
 # .trt 是引擎序列化结果，与本机 TensorRT 版本不一致时会加载失败，
 # 那时改成 assets/0526.onnx，让程序在启动时现场构建（慢几十秒，但不挑版本）
-yolov5_model_path: assets/0526_fp16.trt
+yolov5_model_path: assets/yolov5.xml
 device: GPU
 min_confidence: 0.8
 use_traditional: false
