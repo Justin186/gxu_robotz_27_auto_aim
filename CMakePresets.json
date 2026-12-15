@@ -50,11 +50,17 @@
     }
   ],
   "buildPresets": [
-    { "name": "hero", "configurePreset": "hero" },
-    { "name": "infantry3", "configurePreset": "infantry3" },
-    { "name": "infantry4", "configurePreset": "infantry4" },
-    { "name": "sentry", "configurePreset": "sentry" },
-    { "name": "sim", "configurePreset": "sim" },
-    { "name": "dev", "configurePreset": "dev" }
+    {
+      "name": "base",
+      "hidden": true,
+      "jobs": 8,
+      "description": "内部基础预设：默认并行 8 个任务"
+    },
+    { "name": "hero", "inherits": "base", "configurePreset": "hero" },
+    { "name": "infantry3", "inherits": "base", "configurePreset": "infantry3" },
+    { "name": "infantry4", "inherits": "base", "configurePreset": "infantry4" },
+    { "name": "sentry", "inherits": "base", "configurePreset": "sentry" },
+    { "name": "sim", "inherits": "base", "configurePreset": "sim" },
+    { "name": "dev", "inherits": "base", "configurePreset": "dev" }
   ]
 }

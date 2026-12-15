@@ -95,6 +95,21 @@ if(BUILD_AUTO_AIM OR BUILD_AUTO_BUFF OR BUILD_OMNIPERCEPTION)
     #   - apt 安装的会落在 /usr/lib/cmake/openvino<版本>/
     #   - Intel 官方压缩包解压后在 /opt/intel/<版本>/runtime/cmake/ 也能被找到
     # 特殊情况用 -DOpenVINO_DIR=<你的路径> 指定
+    #
+    # 兜底：官方压缩包解压到 /opt/intel/openvino_<版本>/ 时不在默认搜索路径里，
+    # 而 setupvars.sh 又只影响当前 shell（CMake Tools / IDE 里常常没 source）。
+    # 这里直接扫一遍 /opt/intel/，省得每台机器都要配环境变量。
+    if(NOT OpenVINO_DIR AND NOT DEFINED ENV{OpenVINO_DIR})
+      file(GLOB _openvino_candidates "/opt/intel/openvino_*/runtime/cmake")
+      if(_openvino_candidates)
+        list(SORT _openvino_candidates)   # 字符串排序，升序
+        list(REVERSE _openvino_candidates) # 反转后取第一个 = 版本最新的
+        list(GET _openvino_candidates 0 _openvino_cmake)
+        list(APPEND CMAKE_PREFIX_PATH "${_openvino_cmake}")
+        message(STATUS "未找到 OpenVINO_DIR，自动使用 ${_openvino_cmake}")
+      endif()
+    endif()
+
     find_package(OpenVINO REQUIRED)
     set(SP_INFER_LIBS openvino::runtime)
     add_compile_definitions(SP_INFER_BACKEND_OPENVINO)
