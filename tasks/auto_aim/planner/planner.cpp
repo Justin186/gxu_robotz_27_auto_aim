@@ -1,5 +1,7 @@
 #include "planner.hpp"
 
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "tools/math_tools.hpp"
@@ -25,8 +27,56 @@ Planner::Planner(const std::string & config_path)
   auto R_gimbal2imubody_data = tools::read<std::vector<double>>(yaml, "R_gimbal2imubody");
   R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
 
+  if (yaml["muzzle_offset_m"]) {
+    const auto offset = tools::read<std::vector<double>>(yaml, "muzzle_offset_m");
+    if (offset.size() != 3) {
+      throw std::invalid_argument("muzzle_offset_m must contain three components");
+    }
+    muzzle_offset_ = Eigen::Map<const Eigen::Vector3d>(offset.data());
+    if (!muzzle_offset_.allFinite()) {
+      throw std::invalid_argument("muzzle_offset_m must contain finite values");
+    }
+  }
+
   setup_yaw_solver(config_path);
   setup_pitch_solver(config_path);
+}
+
+std::optional<Planner::BallisticSolution> Planner::solve_ballistics(
+  const Eigen::Vector3d & target, double bullet_speed) const
+{
+  constexpr int max_iterations = 8;
+  constexpr double angle_tolerance = 1e-7;  // radians
+  const bool has_offset = !muzzle_offset_.isZero(0.0);
+  Eigen::Vector3d displacement = target;
+  double previous_yaw = 0.0;
+  double previous_pitch = 0.0;
+  for (int iteration = 0; iteration <= max_iterations; ++iteration) {
+    const double distance = displacement.head<2>().norm();
+    if (!std::isfinite(distance) || distance <= 0.0 || !std::isfinite(bullet_speed) ||
+        bullet_speed <= 0.0) {
+      return std::nullopt;
+    }
+    const tools::Trajectory trajectory(bullet_speed, distance, displacement.z());
+    if (trajectory.unsolvable || !std::isfinite(trajectory.fly_time)) return std::nullopt;
+
+    const double yaw = std::atan2(displacement.y(), displacement.x());
+    const double pitch = trajectory.pitch;
+    if (!has_offset ||
+        (iteration > 0 && std::abs(tools::limit_rad(yaw - previous_yaw)) < angle_tolerance &&
+         std::abs(pitch - previous_pitch) < angle_tolerance)) {
+      return BallisticSolution{yaw, pitch, trajectory.fly_time};
+    }
+
+    // The offset is in the frame whose forward axis follows the commanded launch direction.
+    const Eigen::Quaterniond aim_rotation =
+      Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+      Eigen::AngleAxisd(-pitch, Eigen::Vector3d::UnitY());
+    displacement = target - aim_rotation * muzzle_offset_;
+    previous_yaw = yaw;
+    previous_pitch = pitch;
+  }
+  return std::nullopt;
 }
 
 Eigen::Vector4d Planner::debug_xyza() const
@@ -45,7 +95,7 @@ Plan Planner::plan(
   // }
 
   // 1. Predict fly_time
-  Eigen::Vector3d xyz;
+  Eigen::Vector3d xyz = Eigen::Vector3d::Zero();
   auto min_dist = 1e10;
   for (auto & xyza : target.armor_xyza_list()) {
     auto dist = xyza.head<2>().norm();
@@ -54,8 +104,9 @@ Plan Planner::plan(
       xyz = xyza.head<3>();
     }
   }
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
-  target.predict(bullet_traj.fly_time);
+  const auto flight = solve_ballistics(xyz, bullet_speed);
+  if (!flight) return {false};
+  target.predict(flight->fly_time);
 
   auto shoot_offset_ = 1;
 
@@ -194,6 +245,7 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   pitch_solver_->settings->max_iter = 10;
 }
 
+// 把"目标在哪"变成"云台该指向哪个角度"
 Eigen::Matrix<double, 2, 1> Planner::aim(
   const Target & target, double bullet_speed, int & id_state, bool publish_debug)
 {
@@ -220,6 +272,10 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
       yaw = xyza[3];
     }
   }
+  if (best_id < 0) throw std::runtime_error("No aim point");
+  const auto solution = solve_ballistics(xyz, bullet_speed);
+  if (!solution) throw std::runtime_error("Unsolvable bullet trajectory!");
+
   id_state = best_id; // 反馈更新选择的装甲板ID
 
   // 内部记录仅供同线程的plan()读取；只有实时瞄准处(publish_debug=true)才对外发布，
@@ -230,15 +286,8 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
     debug_xyza_ = last_aim_xyza_;
   }
 
-  auto azim = std::atan2(xyz.y(), xyz.x());
-  auto dist = xyz.head<2>().norm();
-  auto bullet_traj = tools::Trajectory(bullet_speed, dist, xyz.z());
-  if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
-
-  double yaw_world = tools::limit_rad(azim);
-  double pitch_world = -bullet_traj.pitch;
-
-  Eigen::Vector3d v_world = tools::ypd2xyz({yaw_world, -pitch_world, 1.0});
+  const double yaw_world = tools::limit_rad(solution->yaw);
+  Eigen::Vector3d v_world = tools::ypd2xyz({yaw_world, solution->pitch, 1.0});
   Eigen::Vector3d v_gimbal = R_gimbal2imubody_.transpose() * v_world;
   Eigen::Vector3d ypd_gimbal = tools::xyz2ypd(v_gimbal);
 

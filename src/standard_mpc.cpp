@@ -3,7 +3,6 @@
 #include <thread>
 
 #include "io/camera.hpp"
-#include "io/dm_imu/dm_imu.hpp"
 #include "tasks/auto_aim/aimer.hpp"
 #include "tasks/auto_aim/multithread/commandgener.hpp"
 #include "tasks/auto_aim/multithread/mt_detector.hpp"
@@ -21,6 +20,7 @@
 #include "tools/math_tools.hpp"
 #include "tools/plotter.hpp"
 #include "tools/recorder.hpp"
+#include "tools/yaml.hpp"
 
 const std::string keys =
   "{help h usage ? | | 输出命令行参数说明}"
@@ -39,7 +39,11 @@ int main(int argc, char * argv[])
 
   tools::Exiter exiter;
   tools::Plotter plotter;
-  tools::Recorder recorder;
+  auto yaml = tools::load(config_path);
+  auto recorder_min_free_memory_ratio =
+    tools::read<double>(yaml, "recorder_min_free_memory_ratio", 0.0);
+
+  tools::Recorder recorder(30, recorder_min_free_memory_ratio);
 
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);

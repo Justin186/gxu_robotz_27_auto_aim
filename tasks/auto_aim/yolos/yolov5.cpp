@@ -3,20 +3,25 @@
 #include <fmt/chrono.h>
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 
 namespace auto_aim
 {
-YOLOV5::YOLOV5(const std::string & config_path, bool debug)
+
+YOLOV5::YOLOV5(
+  const std::string & config_path, bool debug, const std::string & device, int infer_threads)
 : debug_(debug), detector_(config_path, false)
 {
   auto yaml = YAML::LoadFile(config_path);
 
   model_path_ = yaml["yolov5_model_path"].as<std::string>();
-  device_ = yaml["device"].as<std::string>();
   binary_threshold_ = yaml["threshold"].as<double>();
   min_confidence_ = yaml["min_confidence"].as<double>();
   int x = 0, y = 0, width = 0, height = 0;
@@ -31,27 +36,35 @@ YOLOV5::YOLOV5(const std::string & config_path, bool debug)
 
   save_path_ = "imgs";
   std::filesystem::create_directory(save_path_);
-  auto model = core_.read_model(model_path_);
-  ov::preprocess::PrePostProcessor ppp(model);
-  auto & input = ppp.input();
 
-  input.tensor()
-    .set_element_type(ov::element::u8)
-    .set_shape({1, 640, 640, 3})
-    .set_layout("NHWC")
-    .set_color_format(ov::preprocess::ColorFormat::BGR);
+  // 推理后端由编译期 SP_ARCH 决定（x86 = OpenVINO，jetson = TensorRT），
+  // 这里只管把模型和输入尺寸告诉它。
+  BackendOptions options;
+  options.model_path = model_path_;
+  options.input_width = 640;
+  options.input_height = 640;
+  options.input = ModelInput::BGR_IMAGE;
+  // device / infer_threads 只有 OpenVINO 后端会用到（侧向相机限线程等），
+  // TensorRT 后端会忽略它们
+  options.device =
+    !device.empty() ? device
+                    : (yaml["device"] ? yaml["device"].as<std::string>() : std::string());
+  options.infer_threads = infer_threads;
+  options.name = "YOLOV5";
+  backend_ = create_backend(options);
 
-  input.model().set_layout("NCHW");
+  letterbox_buffer_ = cv::Mat(640, 640, CV_8UC3, cv::Scalar(0, 0, 0));
 
-  input.preprocess()
-    .convert_element_type(ov::element::f32)
-    .convert_color(ov::preprocess::ColorFormat::RGB)
-    .scale(255.0);
-
-  // TODO: ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY)
-  model = ppp.build();
-  compiled_model_ = core_.compile_model(
-    model, device_, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
+  // 按输出列数（候选框数）预留，解析时不用反复扩容
+  const auto output_shape = backend_->output_shape();
+  if (output_shape.second > 0) {
+    const auto reserve = static_cast<size_t>(output_shape.second);
+    parse_color_ids_.reserve(reserve);
+    parse_num_ids_.reserve(reserve);
+    parse_confidences_.reserve(reserve);
+    parse_boxes_.reserve(reserve);
+    parse_keypoints_.reserve(reserve);
+  }
 }
 
 std::list<Armor> YOLOV5::detect(const cv::Mat & raw_img, int frame_count)
@@ -84,98 +97,182 @@ std::list<Armor> YOLOV5::detect_impl(const cv::Mat & raw_img, int frame_count, c
     bgr_img = raw_img;
   }
 
-  auto x_scale = static_cast<double>(640) / bgr_img.rows;
-  auto y_scale = static_cast<double>(640) / bgr_img.cols;
+  const int input_width = backend_->input_width();
+  const int input_height = backend_->input_height();
+  auto x_scale = static_cast<double>(input_height) / bgr_img.rows;
+  auto y_scale = static_cast<double>(input_width) / bgr_img.cols;
   auto scale = std::min(x_scale, y_scale);
   auto h = static_cast<int>(bgr_img.rows * scale);
   auto w = static_cast<int>(bgr_img.cols * scale);
 
-  // preproces
-  auto input = cv::Mat(640, 640, CV_8UC3, cv::Scalar(0, 0, 0));
+  // letterbox：左上角对齐，其余补 0
   auto roi = cv::Rect(0, 0, w, h);
-  cv::resize(bgr_img, input(roi), {w, h});
-  ov::Tensor input_tensor(ov::element::u8, {1, 640, 640, 3}, input.data);
+  letterbox_buffer_.setTo(cv::Scalar(0, 0, 0));
+  cv::resize(bgr_img, letterbox_buffer_(roi), {w, h});
 
-  // infer
-  auto infer_request = compiled_model_.create_infer_request();
-  infer_request.set_input_tensor(input_tensor);
-  infer_request.infer();
+  const auto output = backend_->infer(letterbox_buffer_);
 
-  // postprocess
-  auto output_tensor = infer_request.get_output_tensor();
-  auto output_shape = output_tensor.get_shape();
-  cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
+  if (output.is_fp16()) {
+    return parse_fp16(
+      scale, output.fp16, output.rows, output.cols, raw_img, frame_count, out_debug_img);
+  }
 
-  return parse(scale, output, raw_img, frame_count, out_debug_img);
+  auto output_mat = output.to_mat();
+  return parse(scale, output_mat, raw_img, frame_count, out_debug_img);
 }
 
 std::list<Armor> YOLOV5::parse(
   double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count, cv::Mat * out_debug_img)
 {
-  // for each row: xywh + classess
-  std::vector<int> color_ids, num_ids;
-  std::vector<float> confidences;
-  std::vector<cv::Rect> boxes;
-  std::vector<std::vector<cv::Point2f>> armors_key_points;
-  for (int r = 0; r < output.rows; r++) {
-    double score = output.at<float>(r, 8);
-    score = sigmoid(score);
+  // for each row: xywh + classes
+  parse_color_ids_.clear();
+  parse_num_ids_.clear();
+  parse_confidences_.clear();
+  parse_boxes_.clear();
+  parse_keypoints_.clear();
 
-    if (score < score_threshold_) continue;
+  // sigmoid 单调，先用 logit 阈值筛掉绝大部分候选，省掉 exp
+  const float score_logit_threshold =
+    static_cast<float>(std::log(score_threshold_ / (1.0 - score_threshold_)));
 
-    std::vector<cv::Point2f> armor_key_points;
+  for (int r = 0; r < output.rows; ++r) {
+    const float * row = output.ptr<float>(r);
+    const float raw_score = row[8];
+    if (raw_score < score_logit_threshold) continue;
 
-    //颜色和类别独热向量
-    cv::Mat color_scores = output.row(r).colRange(9, 13);     //color
-    cv::Mat classes_scores = output.row(r).colRange(13, 22);  //num
-    cv::Point class_id, color_id;
-    int _class_id, _color_id;
-    double score_color, score_num;
-    cv::minMaxLoc(classes_scores, NULL, &score_num, NULL, &class_id);
-    cv::minMaxLoc(color_scores, NULL, &score_color, NULL, &color_id);
-    _class_id = class_id.x;
-    _color_id = color_id.x;
+    const float score = static_cast<float>(sigmoid(raw_score));
 
-    armor_key_points.push_back(
-      cv::Point2f(output.at<float>(r, 0) / scale, output.at<float>(r, 1) / scale));
-    armor_key_points.push_back(
-      cv::Point2f(output.at<float>(r, 6) / scale, output.at<float>(r, 7) / scale));
-    armor_key_points.push_back(
-      cv::Point2f(output.at<float>(r, 4) / scale, output.at<float>(r, 5) / scale));
-    armor_key_points.push_back(
-      cv::Point2f(output.at<float>(r, 2) / scale, output.at<float>(r, 3) / scale));
-
-    float min_x = armor_key_points[0].x;
-    float max_x = armor_key_points[0].x;
-    float min_y = armor_key_points[0].y;
-    float max_y = armor_key_points[0].y;
-
-    for (int i = 1; i < armor_key_points.size(); i++) {
-      if (armor_key_points[i].x < min_x) min_x = armor_key_points[i].x;
-      if (armor_key_points[i].x > max_x) max_x = armor_key_points[i].x;
-      if (armor_key_points[i].y < min_y) min_y = armor_key_points[i].y;
-      if (armor_key_points[i].y > max_y) max_y = armor_key_points[i].y;
+    int color_id = 0;
+    float color_max = row[9];
+    for (int i = 1; i < 4; ++i) {
+      if (row[9 + i] > color_max) {
+        color_max = row[9 + i];
+        color_id = i;
+      }
     }
 
-    cv::Rect rect(min_x, min_y, max_x - min_x, max_y - min_y);
+    int class_id = 0;
+    float class_max = row[13];
+    for (int i = 1; i < 9; ++i) {
+      if (row[13 + i] > class_max) {
+        class_max = row[13 + i];
+        class_id = i;
+      }
+    }
 
-    color_ids.emplace_back(_color_id);
-    num_ids.emplace_back(_class_id);
-    boxes.emplace_back(rect);
-    confidences.emplace_back(score);
-    armors_key_points.emplace_back(armor_key_points);
+    std::array<cv::Point2f, 4> keypoints{
+      cv::Point2f(row[0] / scale, row[1] / scale),
+      cv::Point2f(row[6] / scale, row[7] / scale),
+      cv::Point2f(row[4] / scale, row[5] / scale),
+      cv::Point2f(row[2] / scale, row[3] / scale)};
+
+    float min_x = keypoints[0].x;
+    float max_x = keypoints[0].x;
+    float min_y = keypoints[0].y;
+    float max_y = keypoints[0].y;
+    for (size_t i = 1; i < keypoints.size(); ++i) {
+      min_x = std::min(min_x, keypoints[i].x);
+      max_x = std::max(max_x, keypoints[i].x);
+      min_y = std::min(min_y, keypoints[i].y);
+      max_y = std::max(max_y, keypoints[i].y);
+    }
+
+    parse_color_ids_.emplace_back(color_id);
+    parse_num_ids_.emplace_back(class_id);
+    parse_boxes_.emplace_back(cv::Rect(min_x, min_y, max_x - min_x, max_y - min_y));
+    parse_confidences_.emplace_back(score);
+    parse_keypoints_.emplace_back(keypoints);
   }
 
+  return finalize(bgr_img, frame_count, out_debug_img);
+}
+
+std::list<Armor> YOLOV5::parse_fp16(
+  double scale, const uint16_t * output, int rows, int cols, const cv::Mat & bgr_img,
+  int frame_count, cv::Mat * out_debug_img)
+{
+  // 与 parse() 逻辑一致，区别只是逐元素从 fp16 读
+  parse_color_ids_.clear();
+  parse_num_ids_.clear();
+  parse_confidences_.clear();
+  parse_boxes_.clear();
+  parse_keypoints_.clear();
+
+  const float score_logit_threshold =
+    static_cast<float>(std::log(score_threshold_ / (1.0 - score_threshold_)));
+
+  for (int r = 0; r < rows; ++r) {
+    const uint16_t * row = output + static_cast<size_t>(r) * static_cast<size_t>(cols);
+    const float raw_score = fp16_to_fp32(row[8]);
+    if (raw_score < score_logit_threshold) continue;
+
+    const float score = static_cast<float>(sigmoid(raw_score));
+
+    int color_id = 0;
+    float color_max = fp16_to_fp32(row[9]);
+    for (int i = 1; i < 4; ++i) {
+      const float color_score = fp16_to_fp32(row[9 + i]);
+      if (color_score > color_max) {
+        color_max = color_score;
+        color_id = i;
+      }
+    }
+
+    int class_id = 0;
+    float class_max = fp16_to_fp32(row[13]);
+    for (int i = 1; i < 9; ++i) {
+      const float class_score = fp16_to_fp32(row[13 + i]);
+      if (class_score > class_max) {
+        class_max = class_score;
+        class_id = i;
+      }
+    }
+
+    std::array<cv::Point2f, 4> keypoints{
+      cv::Point2f(fp16_to_fp32(row[0]) / scale, fp16_to_fp32(row[1]) / scale),
+      cv::Point2f(fp16_to_fp32(row[6]) / scale, fp16_to_fp32(row[7]) / scale),
+      cv::Point2f(fp16_to_fp32(row[4]) / scale, fp16_to_fp32(row[5]) / scale),
+      cv::Point2f(fp16_to_fp32(row[2]) / scale, fp16_to_fp32(row[3]) / scale)};
+
+    float min_x = keypoints[0].x;
+    float max_x = keypoints[0].x;
+    float min_y = keypoints[0].y;
+    float max_y = keypoints[0].y;
+    for (size_t i = 1; i < keypoints.size(); ++i) {
+      min_x = std::min(min_x, keypoints[i].x);
+      max_x = std::max(max_x, keypoints[i].x);
+      min_y = std::min(min_y, keypoints[i].y);
+      max_y = std::max(max_y, keypoints[i].y);
+    }
+
+    parse_color_ids_.emplace_back(color_id);
+    parse_num_ids_.emplace_back(class_id);
+    parse_boxes_.emplace_back(cv::Rect(min_x, min_y, max_x - min_x, max_y - min_y));
+    parse_confidences_.emplace_back(score);
+    parse_keypoints_.emplace_back(keypoints);
+  }
+
+  return finalize(bgr_img, frame_count, out_debug_img);
+}
+
+std::list<Armor> YOLOV5::finalize(
+  const cv::Mat & bgr_img, int frame_count, cv::Mat * out_debug_img)
+{
   std::vector<int> indices;
-  cv::dnn::NMSBoxes(boxes, confidences, score_threshold_, nms_threshold_, indices);
+  cv::dnn::NMSBoxes(parse_boxes_, parse_confidences_, score_threshold_, nms_threshold_, indices);
 
   std::list<Armor> armors;
   for (const auto & i : indices) {
+    std::vector<cv::Point2f> key_points{
+      parse_keypoints_[i][0], parse_keypoints_[i][1], parse_keypoints_[i][2],
+      parse_keypoints_[i][3]};
     if (use_roi_) {
       armors.emplace_back(
-        color_ids[i], num_ids[i], confidences[i], boxes[i], armors_key_points[i], offset_);
+        parse_color_ids_[i], parse_num_ids_[i], parse_confidences_[i], parse_boxes_[i], key_points,
+        offset_);
     } else {
-      armors.emplace_back(color_ids[i], num_ids[i], confidences[i], boxes[i], armors_key_points[i]);
+      armors.emplace_back(
+        parse_color_ids_[i], parse_num_ids_[i], parse_confidences_[i], parse_boxes_[i], key_points);
     }
   }
 
@@ -190,6 +287,7 @@ std::list<Armor> YOLOV5::parse(
       it = armors.erase(it);
       continue;
     }
+
     // 使用传统方法二次矫正角点
     if (use_traditional_) detector_.detect(*it, bgr_img);
 
@@ -250,7 +348,7 @@ void YOLOV5::draw_detections(
     cv::Scalar green(0, 255, 0);
     cv::rectangle(detection, roi_, green, 2);
   }
-  
+
   if (out_debug_img) {
     *out_debug_img = detection.clone();
   } else {

@@ -2,6 +2,7 @@
 #define TOOLS__RECORDER_HPP
 
 #include <Eigen/Geometry>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <opencv2/opencv.hpp>
@@ -13,11 +14,12 @@ namespace tools
 class Recorder
 {
 public:
-  Recorder(double fps = 30);
+  Recorder(double fps = 30, double min_free_memory_ratio = 0.0);
   ~Recorder();
   void record(
     const cv::Mat & img, const Eigen::Quaterniond & q,
     const std::chrono::steady_clock::time_point & timestamp);
+  void stop();
 
 private:
   struct FrameData
@@ -28,17 +30,23 @@ private:
   };
   bool init_;
   std::atomic<bool> stop_thread_;
+  std::atomic<bool> stopped_;
   double fps_;
+  double min_free_memory_ratio_;  // 可用内存比例下限(%)，<=0 表示不启用
   std::string text_path_;
   std::string video_path_;
   std::ofstream text_writer_;
   cv::VideoWriter video_writer_;
   std::chrono::steady_clock::time_point start_time_;
   std::chrono::steady_clock::time_point last_time_;
+  std::chrono::steady_clock::time_point last_mem_check_;
+  std::size_t dropped_frames_ = 0;
   tools::ThreadSafeQueue<FrameData> queue_;
   std::thread saving_thread_;  // 负责保存帧数据的线程
   void init(const cv::Mat & img);
   void save_to_file();
+  void check_memory();
+  double available_memory_ratio();
 };
 
 }  // namespace tools

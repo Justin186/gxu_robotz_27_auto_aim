@@ -1,0 +1,66 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build",
+      "description": "内部基础预设：所有兵种共用 build/ 目录"
+    },
+    {
+      "name": "hero",
+      "inherits": "base",
+      "displayName": "重装（22mm 大弹丸）",
+      "cacheVariables": { "ROBOT": "hero" }
+    },
+    {
+      "name": "infantry3",
+      "inherits": "base",
+      "displayName": "步兵3（狗洞步兵，Jetson Nano / TensorRT）",
+      "cacheVariables": { "ROBOT": "infantry3" }
+    },
+    {
+      "name": "infantry4",
+      "inherits": "base",
+      "displayName": "步兵4（42mm 小弹丸，x86 / OpenVINO）",
+      "cacheVariables": { "ROBOT": "infantry4" }
+    },
+    {
+      "name": "sentry",
+      "inherits": "base",
+      "displayName": "哨兵（42mm，含 ROS2 导航通信）",
+      "cacheVariables": { "ROBOT": "sentry" }
+    },
+    {
+      "name": "sim",
+      "inherits": "base",
+      "displayName": "仿真",
+      "cacheVariables": { "ROBOT": "sim" }
+    },
+    {
+      "name": "dev",
+      "inherits": "base",
+      "displayName": "开发机",
+      "cacheVariables": { "ROBOT": "dev" }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "jobs": 8,
+      "description": "内部基础预设：默认并行 8 个任务"
+    },
+    { "name": "hero", "inherits": "base", "configurePreset": "hero" },
+    { "name": "infantry3", "inherits": "base", "configurePreset": "infantry3" },
+    { "name": "infantry4", "inherits": "base", "configurePreset": "infantry4" },
+    { "name": "sentry", "inherits": "base", "configurePreset": "sentry" },
+    { "name": "sim", "inherits": "base", "configurePreset": "sim" },
+    { "name": "dev", "inherits": "base", "configurePreset": "dev" }
+  ]
+}

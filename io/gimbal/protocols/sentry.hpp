@@ -1,0 +1,285 @@
+#ifndef IO__GIMBAL_PROTOCOLS_SENTRY_HPP
+#define IO__GIMBAL_PROTOCOLS_SENTRY_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#include "io/gimbal/frame.hpp"
+#include "io/gimbal/types.hpp"
+#include "tools/crc.hpp"
+
+namespace io
+{
+// ---------------------------------------------------------------------------
+// 27 赛季哨兵协议（以电控端 vision_comm.h V1.1.0 为准）
+//
+//   同一串口五帧，按帧头区分，全部 CRC16（0x1021 / 0xFFFF / 不反射，小端存放）：
+//     帧 A  视觉 → 云台  自瞄解       29 B  'S' 'P'
+//     帧 B  视觉 → 云台  导航+决策     20 B  0xA5
+//     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'
+//     帧 D  云台 → 视觉  裁判/决策     64 B  0xB5 0xA5
+//     帧 F  云台 → 视觉  赛制专属     14 B  'S' 'G'
+// ---------------------------------------------------------------------------
+
+// 帧 A mode 位域（视觉 → 云台）
+enum : uint8_t
+{
+  VF_MODE_AIM                = 1 << 0,  // 开启自瞄（大 y/小 y/小 p 跟随视觉）
+  // bit1~2：姿态指令（2 位）
+  VF_MODE_STANCE_SHIFT       = 1,
+  VF_MODE_STANCE_MASK        = 3 << VF_MODE_STANCE_SHIFT,
+  VF_STANCE_HOLD             = 0,       // 保持当前姿态
+  VF_STANCE_NORMAL           = 1,       // 恢复普通姿态（大 p 竖直）
+  VF_STANCE_TRAVERSE_ATTACK  = 2,       // 进攻过洞（大 p 水平）
+  VF_STANCE_TRAVERSE_DEFEND  = 3,       // 防御过洞
+  VF_MODE_FRIC_ON            = 1 << 3,  // 摩擦轮起转
+  VF_MODE_LOADER_ON          = 1 << 4,  // 允许拨弹
+  VF_MODE_ZERO               = 1 << 5,  // 锁住当前朝向
+  VF_MODE_SCAN_STOP          = 1 << 6,  // 1=停止扫描；0=开启扫描（反逻辑）
+};
+
+// 帧 C state：状态编号 0~5（不是位域），取值见电控端 vf_c_t.state 注释
+enum VfState : uint8_t
+{
+  VF_STATE_AIM_READY   = 0,  // 瞄准就绪
+  VF_STATE_HOLE_READY  = 1,  // 过洞就绪
+  VF_STATE_TRANSITING  = 2,  // 过渡中
+  VF_STATE_SHOOT_READY = 3,  // 射击就绪
+  VF_STATE_SCANNING    = 4,  // 扫描中
+  VF_STATE_FAULT       = 5,  // 故障
+};
+
+struct SentryProtocol
+{
+  static constexpr bool has_offset = false;  // 哨兵无稳态补偿偏置
+  static constexpr bool has_nav = true;
+  static constexpr const char * name() { return "sentry-v1.1"; }
+
+  // 帧 C：云台 → 视觉（状态回传，52 B）
+  struct __attribute__((packed)) RxFrame
+  {
+    uint8_t head[2] = {'G', 'S'};
+    uint8_t state;          // 状态编号 0~5（VfState）
+    float yaw;
+    float pitch;
+    float yaw_vel;
+    float pitch_vel;
+    float p1_angle;         // 大 p 关节角
+    float p2_angle;         // 小 p 关节角
+    float bullet_speed;     // 弹丸初速 m/s
+    uint16_t bullet_count;  // 剩余允许发弹量
+    uint8_t posture;        // 规则姿态 1 攻 / 2 防 / 3 移
+    float q[4];             // 姿态四元数 w,x,y,z
+    uint16_t crc16;
+  };
+
+  // 帧 D：云台 → 视觉（裁判/决策，64 B）
+  struct __attribute__((packed)) NavRx
+  {
+    uint8_t head[2] = {0xB5, 0xA5};
+    uint16_t hp;
+    uint16_t heat;
+    uint16_t heat_limit;
+    uint16_t ammo;
+    uint8_t stage;
+    uint16_t remain_s;
+    uint16_t exchanged_ammo;
+    float pos_x;
+    float pos_y;
+    float bullet_speed;
+    uint8_t valid;
+    // ---- 决策扩展字段（2026-12-08）----
+    uint8_t is_attacked;
+    uint16_t cooling_buff;
+    uint8_t recovery_buff;
+    uint8_t defence_buff;
+    uint8_t vuln_buff;
+    uint16_t attack_buff;
+    uint16_t coins;
+    uint16_t fortress_ammo;
+    uint8_t remote_ammo_count;
+    uint8_t remote_heal_count;
+    uint8_t decision_posture;
+    uint8_t enhanced_stance;
+    uint8_t out_of_combat;
+    uint8_t reserved[17];
+    uint16_t crc16;
+  };
+
+  // 帧 F：云台 → 视觉（赛制专属，14 B）
+  struct __attribute__((packed)) GameRx
+  {
+    uint8_t head[2] = {'S', 'G'};
+    uint8_t game_type;          // 1=RMUL 2=RMUC 0=未知
+    uint16_t outpost_hp;        // RMUC：前哨站血量
+    uint16_t base_hp;           // RMUC：基地血量
+    uint8_t enemy_outpost_status;  // RMUC：敌方前哨站状态
+    uint8_t center_zone_status;    // RMUL：中心增益区状态
+    uint8_t valid;
+    uint8_t reserved[2];
+    uint16_t crc16;
+  };
+
+  // 帧 A：视觉 → 云台（自瞄解，29 B）
+  struct __attribute__((packed)) TxFrame
+  {
+    uint8_t head[2] = {'S', 'P'};
+    uint8_t mode;  // VF_MODE_* 位域
+    float yaw;
+    float yaw_vel;
+    float yaw_acc;
+    float pitch;
+    float pitch_vel;
+    float pitch_acc;
+    uint16_t crc16;
+  };
+
+  // 帧 B：视觉 → 云台（导航 + 决策，20 B）
+  struct __attribute__((packed)) NavTx
+  {
+    uint8_t head = 0xA5;
+    float vx;
+    float vy;
+    uint8_t cmd_posture;             // 请求姿态 1攻/2防/3移
+    uint8_t cmd_enhance_stance;      // 是否请求强化姿态
+    uint16_t cmd_allow_ammo_target;  // 兑换发弹量目标
+    uint8_t cmd_trigger_remote_ammo; // 远程兑弹次数
+    uint8_t cmd_trigger_remote_hp;   // 远程兑血次数
+    uint8_t reserved[3];
+    uint16_t crc16;
+  };
+
+  static_assert(sizeof(RxFrame) == 52, "帧 C 必须是 52 字节");
+  static_assert(sizeof(NavRx) == 64, "帧 D 必须是 64 字节");
+  static_assert(sizeof(GameRx) == 14, "帧 F 必须是 14 字节");
+  static_assert(sizeof(TxFrame) == 29, "帧 A 必须是 29 字节");
+  static_assert(sizeof(NavTx) == 20, "帧 B 必须是 20 字节");
+
+  static constexpr size_t max_frame_size = 64;
+
+  static constexpr RxFrameSpec rx_frames[] = {
+    {'G', 'S', sizeof(RxFrame), RxKind::Vision},
+    {0xB5, 0xA5, sizeof(NavRx), RxKind::Nav},
+    {'S', 'G', sizeof(GameRx), RxKind::Game},
+  };
+  static constexpr size_t rx_frame_count = 3;
+
+  static bool rx_check(const RxFrameSpec & spec, const uint8_t * frame, tools::CrcByteOrder order)
+  {
+    return tools::check_crc16(frame, spec.size, order);
+  }
+
+  static void rx_decode(const RxFrameSpec & spec, const uint8_t * frame, RxOut & out)
+  {
+    if (spec.kind == RxKind::Vision) {
+      RxFrame f;
+      std::memcpy(&f, frame, sizeof(f));
+
+      auto & fb = out.vision;
+      fb.q = Eigen::Quaterniond(f.q[0], f.q[1], f.q[2], f.q[3]);  // wxyz
+      fb.yaw = f.yaw;
+      fb.pitch = f.pitch;
+      fb.yaw_vel = f.yaw_vel;
+      fb.pitch_vel = f.pitch_vel;
+      fb.p1_angle = f.p1_angle;
+      fb.p2_angle = f.p2_angle;
+      fb.bullet_speed = f.bullet_speed;
+      fb.bullet_count = f.bullet_count;
+      fb.posture = f.posture;
+      fb.state = f.state;
+      return;
+    }
+
+    if (spec.kind == RxKind::Nav) {
+      NavRx f;
+      std::memcpy(&f, frame, sizeof(f));
+
+      auto & nf = out.nav;
+      nf.current_hp = f.hp;
+      nf.shooter_17mm_barrel_heat = f.heat;
+      nf.heat_limit = f.heat_limit;
+      nf.projectile_allowance_17mm = f.ammo;
+      nf.game_progress = f.stage;
+      nf.stage_remain_time = f.remain_s;
+      nf.exchanged_ammo_total = f.exchanged_ammo;
+      nf.pos_x = f.pos_x;
+      nf.pos_y = f.pos_y;
+      nf.bullet_speed = f.bullet_speed;
+      nf.valid = f.valid;
+      nf.is_attacked = f.is_attacked;
+      nf.cooling_buff = f.cooling_buff;
+      nf.recovery_buff = f.recovery_buff;
+      nf.defence_buff = f.defence_buff;
+      nf.vuln_buff = f.vuln_buff;
+      nf.attack_buff = f.attack_buff;
+      nf.coins = f.coins;
+      nf.fortress_ammo = f.fortress_ammo;
+      nf.remote_ammo_count = f.remote_ammo_count;
+      nf.remote_heal_count = f.remote_heal_count;
+      nf.current_posture = f.decision_posture;
+      nf.enhanced_stance = f.enhanced_stance;
+      nf.out_of_combat = f.out_of_combat;
+      return;
+    }
+
+    // RxKind::Game（帧 F）
+    GameRx f;
+    std::memcpy(&f, frame, sizeof(f));
+
+    auto & gf = out.game;
+    gf.game_type = f.game_type;
+    gf.outpost_hp = f.outpost_hp;
+    gf.base_hp = f.base_hp;
+    gf.enemy_outpost_status = f.enemy_outpost_status;
+    gf.center_zone_status = f.center_zone_status;
+    gf.valid = f.valid;
+  }
+
+  static constexpr size_t tx_frame_size = sizeof(TxFrame);
+
+  static void tx_encode(const GimbalCommand & cmd, uint8_t * frame, tools::CrcByteOrder order)
+  {
+    TxFrame f{};
+    f.mode = 0;
+    if (cmd.control) f.mode |= VF_MODE_AIM;
+    // 姿态指令（GimbalCommand.stance：0=保持 1=普通 2=穿越），夹到 0..2，默认普通
+    uint8_t stance = cmd.stance <= 2 ? cmd.stance : 1;
+    f.mode |= static_cast<uint8_t>(stance << VF_MODE_STANCE_SHIFT);
+    f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
+    if (cmd.fire) {
+      f.mode |= VF_MODE_FRIC_ON;
+      f.mode |= VF_MODE_LOADER_ON;
+    }
+    f.yaw = cmd.yaw;
+    f.yaw_vel = cmd.yaw_vel;
+    f.yaw_acc = cmd.yaw_acc;
+    f.pitch = cmd.pitch;
+    f.pitch_vel = cmd.pitch_vel;
+    f.pitch_acc = cmd.pitch_acc;
+
+    tools::put_crc16(reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order);
+    std::memcpy(frame, &f, sizeof(f));
+  }
+
+  static constexpr size_t tx_nav_frame_size = sizeof(NavTx);
+
+  static void tx_encode_nav(const NavCommand & cmd, uint8_t * frame, tools::CrcByteOrder order)
+  {
+    NavTx f{};
+    f.vx = cmd.vx;
+    f.vy = cmd.vy;
+    f.cmd_posture = cmd.cmd_posture;
+    f.cmd_enhance_stance = cmd.cmd_enhance_stance;
+    f.cmd_allow_ammo_target = cmd.cmd_allow_ammo_target;
+    f.cmd_trigger_remote_ammo = cmd.cmd_trigger_remote_ammo;
+    f.cmd_trigger_remote_hp = cmd.cmd_trigger_remote_hp;
+
+    tools::put_crc16(reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order);
+    std::memcpy(frame, &f, sizeof(f));
+  }
+};
+
+}  // namespace io
+
+#endif  // IO__GIMBAL_PROTOCOLS_SENTRY_HPP

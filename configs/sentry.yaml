@@ -28,10 +28,19 @@ fov_h: 57.7 #87.7
 fov_v: 56.7 
 new_fov_h: 27 #67
 new_fov_v: 40.9
-usb_frame_rate: 120
-usb_exposure: 500 #1-80000______250
-usb_gamma: 160
-usb_gain: 10 #0-96
+# 左右侧向相机参数分开配置
+left_usb_exposure: 1
+left_usb_gain: 0
+left_usb_gamma: 16
+left_usb_frame_rate: 60
+
+right_usb_exposure: 1
+right_usb_gain: 0
+right_usb_gamma: 16
+right_usb_frame_rate: 60
+
+side_infer_threads: 6 #侧向相机CPU推理限线程数，避免抢占主循环CPU
+side_device: GPU #侧向相机推理设备(CPU/GPU)，GPU时side_infer_threads无效
 
 #####-----工业相机参数-----#####
 camera_name: "hikrobot"
@@ -60,6 +69,7 @@ can_interface: "can0"
 
 #####-----云台参数-----#####
 com_port: "/dev/ttyACM0"
+crc_byte_order: little
 
 #####-----tracker参数-----#####
 min_detect_count: 5
@@ -100,11 +110,11 @@ t_camera2gimbal: [0.16, 0.047, 0]
 #####-----planner-----#####
 fire_thresh: 0.01
 
-max_yaw_acc: 280000
+max_yaw_acc: 100
 Q_yaw: [9e6, 0]
 R_yaw: [1]
 
-max_pitch_acc: 280000
+max_pitch_acc: 100
 Q_pitch: [9e6,0]
 R_pitch: [1]
 
@@ -114,3 +124,6 @@ model: "assets/yolo11_buff_int8.xml"
 #####-----buff_aimer参数-----#####
 fire_gap_time: 0.700   # s
 predict_time: 0.120     # s
+
+#####-----录包参数-----#####
+recorder_min_free_memory_ratio: 15 # 可用内存比例低于此值(%)时停止录包；0 表示不启用
