@@ -126,9 +126,19 @@ void Gimbal::send(const GimbalCommand & cmd)
 
 void Gimbal::send(
   bool control, bool fire, float yaw, float yaw_vel, float yaw_acc, float pitch, float pitch_vel,
-  float pitch_acc)
+  float pitch_acc, uint8_t stance)
 {
-  send(GimbalCommand{control, fire, yaw, yaw_vel, yaw_acc, pitch, pitch_vel, pitch_acc});
+  GimbalCommand cmd;
+  cmd.control = control;
+  cmd.fire = fire;
+  cmd.yaw = yaw;
+  cmd.yaw_vel = yaw_vel;
+  cmd.yaw_acc = yaw_acc;
+  cmd.pitch = pitch;
+  cmd.pitch_vel = pitch_vel;
+  cmd.pitch_acc = pitch_acc;
+  cmd.stance = stance;
+  send(cmd);
 }
 
 const RxFrameSpec * Gimbal::find_rx_frame(uint8_t head0)

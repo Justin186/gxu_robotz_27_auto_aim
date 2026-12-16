@@ -19,6 +19,8 @@ constexpr char kProjectileAllowanceTopic[] = "projectile_allowance";
 constexpr char kSentryDecisionStatusTopic[] = "sentry_decision_status";
 constexpr char kRmucFieldStatusTopic[] = "rmuc_field_status";
 constexpr char kRmulFieldStatusTopic[] = "rmul_field_status";
+constexpr char kTraverseStanceCmdTopic[] = "traverse_stance_cmd";
+constexpr char kTraverseStanceStatusTopic[] = "traverse_stance_status";
 
 // gxu_msgs 契约：上行话题 QoS = RELIABLE / VOLATILE / KEEP_LAST(1)
 rclcpp::QoS upstream_qos() { return rclcpp::QoS(1); }
@@ -53,6 +55,9 @@ ROS2::ROS2()
     node_->create_publisher<gxu_msgs::msg::RMUCFieldStatus>(kRmucFieldStatusTopic, upstream_qos());
   rmul_field_status_publisher_ =
     node_->create_publisher<gxu_msgs::msg::RMULFieldStatus>(kRmulFieldStatusTopic, upstream_qos());
+  traverse_stance_status_publisher_ =
+    node_->create_publisher<gxu_msgs::msg::TraverseStanceStatus>(
+      kTraverseStanceStatusTopic, upstream_qos());
 
   // ---------------- 订阅 ----------------
   cmd_vel_subscription_ = node_->create_subscription<geometry_msgs::msg::Twist>(
@@ -68,6 +73,15 @@ ROS2::ROS2()
       std::lock_guard<std::mutex> lock(sentry_cmd_mutex_);
       latest_sentry_cmd_ = *msg;
     });
+
+  // 穿越姿态指令（下行，KEEP_LAST(1)）
+  traverse_stance_cmd_subscription_ =
+    node_->create_subscription<gxu_msgs::msg::TraverseStanceCmd>(
+      kTraverseStanceCmdTopic, rclcpp::QoS(1),
+      [this](gxu_msgs::msg::TraverseStanceCmd::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(traverse_stance_cmd_mutex_);
+        latest_traverse_stance_cmd_ = *msg;
+      });
 
   // 订阅回调要靠 spin 驱动
   spin_thread_ = std::make_unique<std::thread>([this]() { rclcpp::spin(node_); });
@@ -163,6 +177,22 @@ gxu_msgs::msg::SentryCmd ROS2::sentry_cmd() const
 {
   std::lock_guard<std::mutex> lock(sentry_cmd_mutex_);
   return latest_sentry_cmd_;
+}
+
+std::optional<gxu_msgs::msg::TraverseStanceCmd> ROS2::traverse_stance_cmd()
+{
+  std::lock_guard<std::mutex> lock(traverse_stance_cmd_mutex_);
+  auto out = latest_traverse_stance_cmd_;
+  latest_traverse_stance_cmd_.reset();
+  return out;
+}
+
+void ROS2::publish_traverse_stance_status(uint8_t stance_status)
+{
+  gxu_msgs::msg::TraverseStanceStatus msg;
+  msg.header.stamp = node_->now();
+  msg.stance_status = stance_status;
+  traverse_stance_status_publisher_->publish(msg);
 }
 
 }  // namespace io

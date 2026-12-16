@@ -21,6 +21,8 @@
 #include <gxu_msgs/msg/robot_status.hpp>
 #include <gxu_msgs/msg/sentry_cmd.hpp>
 #include <gxu_msgs/msg/sentry_decision_status.hpp>
+#include <gxu_msgs/msg/traverse_stance_cmd.hpp>
+#include <gxu_msgs/msg/traverse_stance_status.hpp>
 
 #include "io/gimbal/types.hpp"
 
@@ -54,6 +56,12 @@ public:
   // 哨兵决策指令（gxu_msgs/SentryCmd 0x0120），转发进帧 B
   gxu_msgs::msg::SentryCmd sentry_cmd() const;
 
+  // 穿越姿态指令（traverse_stance_cmd），转发进帧 A 的 mode STANCE 位；取走即清空
+  std::optional<gxu_msgs::msg::TraverseStanceCmd> traverse_stance_cmd();
+
+  // 穿越姿态到位状态（帧 C state 映射 → traverse_stance_status）
+  void publish_traverse_stance_status(uint8_t stance_status);
+
 private:
   rclcpp::Node::SharedPtr node_;
 
@@ -68,12 +76,19 @@ private:
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_subscription_;
   rclcpp::Subscription<gxu_msgs::msg::SentryCmd>::SharedPtr sentry_cmd_subscription_;
+  rclcpp::Publisher<gxu_msgs::msg::TraverseStanceStatus>::SharedPtr
+    traverse_stance_status_publisher_;
+  rclcpp::Subscription<gxu_msgs::msg::TraverseStanceCmd>::SharedPtr
+    traverse_stance_cmd_subscription_;
 
   mutable std::mutex cmd_vel_mutex_;
   std::optional<geometry_msgs::msg::Twist> latest_cmd_vel_;
 
   mutable std::mutex sentry_cmd_mutex_;
   gxu_msgs::msg::SentryCmd latest_sentry_cmd_;
+
+  mutable std::mutex traverse_stance_cmd_mutex_;
+  std::optional<gxu_msgs::msg::TraverseStanceCmd> latest_traverse_stance_cmd_;
 
   std::unique_ptr<std::thread> spin_thread_;
 

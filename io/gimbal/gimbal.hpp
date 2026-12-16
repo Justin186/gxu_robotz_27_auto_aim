@@ -68,7 +68,7 @@ public:
   void send(const GimbalCommand & cmd);
   void send(
     bool control, bool fire, float yaw, float yaw_vel, float yaw_acc, float pitch, float pitch_vel,
-    float pitch_acc);
+    float pitch_acc, uint8_t stance = 1);
 
   // ---------------- 导航通道（仅哨兵）----------------
 

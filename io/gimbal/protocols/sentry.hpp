@@ -243,7 +243,9 @@ struct SentryProtocol
     TxFrame f{};
     f.mode = 0;
     if (cmd.control) f.mode |= VF_MODE_AIM;
-    f.mode |= static_cast<uint8_t>(VF_STANCE_NORMAL << VF_MODE_STANCE_SHIFT);  // 普通姿态（大 p 竖直）
+    // 姿态指令（GimbalCommand.stance：0=保持 1=普通 2=穿越），夹到 0..2，默认普通
+    uint8_t stance = cmd.stance <= 2 ? cmd.stance : 1;
+    f.mode |= static_cast<uint8_t>(stance << VF_MODE_STANCE_SHIFT);
     f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
     if (cmd.fire) {
       f.mode |= VF_MODE_FRIC_ON;

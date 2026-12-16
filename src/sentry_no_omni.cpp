@@ -152,6 +152,8 @@ int main(int argc, char * argv[])
   target_queue.push(std::nullopt);
 
   std::atomic<bool> quit{false};
+  // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位），默认普通姿态
+  std::atomic<uint8_t> stance_cmd{1};
 
   // ---------------- 控制线程（100Hz）----------------
   auto plan_thread = std::thread([&] {
@@ -178,12 +180,12 @@ int main(int argc, char * argv[])
 
         gimbal.send(
           plan.control, plan.fire, plan.v_yaw, plan.yaw_vel, plan.yaw_acc, plan.v_pitch,
-          plan.pitch_vel, plan.pitch_acc);
+          plan.pitch_vel, plan.pitch_acc, stance_cmd.load());
 
       } else if (lost_frames < kLostFramesBeforeScan) {
         // 刚丢目标：原地保持，别急着扫
         ++lost_frames;
-        gimbal.send(true, false, gs.yaw, 0, 0, gs.pitch, 0, 0);
+        gimbal.send(true, false, gs.yaw, 0, 0, gs.pitch, 0, 0, stance_cmd.load());
 
       } else {
         // 扫掠：从当前角度开始匀速转，只动 yaw，不动 pitch
@@ -192,7 +194,7 @@ int main(int argc, char * argv[])
           scan_yaw = gs.yaw;
         }
         scan_yaw = tools::limit_rad(scan_yaw + kScanSpeed * dt);
-        gimbal.send(true, false, scan_yaw, 0, 0, gs.pitch, 0, 0);
+        gimbal.send(true, false, scan_yaw, 0, 0, gs.pitch, 0, 0, stance_cmd.load());
       }
 
       std::this_thread::sleep_for(kPlanPeriod);
@@ -228,10 +230,24 @@ int main(int argc, char * argv[])
       nav.cmd_trigger_remote_ammo = sentry_cmd.cmd_trigger_remote_ammo;
       nav.cmd_trigger_remote_hp = sentry_cmd.cmd_trigger_remote_hp;
 
+      // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位）
+      if (auto sc = ros2.traverse_stance_cmd()) {
+        stance_cmd.store(sc->stance_cmd);
+      }
+
       gimbal.send_nav(nav);
 
       // 电控 → 导航（裁判/决策 + 赛制数据）
       ros2.publish_referee(gimbal.nav_state(), gimbal.game_state());
+
+      // 穿越姿态到位状态（帧 C state → traverse_stance_status）
+      {
+        auto gs = gimbal.state();
+        uint8_t stance_status = 0;
+        if (gs.state == 0) stance_status = 1;       // 普通姿态到位（瞄准就绪）
+        else if (gs.state == 1) stance_status = 2;  // 穿越姿态到位（过洞就绪）
+        ros2.publish_traverse_stance_status(stance_status);
+      }
 
       std::this_thread::sleep_for(kNavPeriod);
     }

@@ -100,6 +100,8 @@ int main(int argc, char * argv[])
   bool shared_q_ready = false;
 
   std::atomic<bool> quit = false;
+  // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位），默认普通姿态
+  std::atomic<uint8_t> stance_cmd{1};
 
   // ---------------- 控制线程（200Hz）：MPC + Rerun 可视化 ----------------
   auto plan_thread = std::thread([&]() {
@@ -117,7 +119,7 @@ int main(int argc, char * argv[])
       // 哨兵约定：pitch 抬头为正，符号由 configs/sentry.yaml 的 pitch_sign 统一处理
       gimbal.send(
         plan.control, plan.fire && fire, plan.v_yaw, plan.yaw_vel, plan.yaw_acc, plan.v_pitch,
-        plan.pitch_vel, plan.pitch_acc);
+        plan.pitch_vel, plan.pitch_acc, stance_cmd.load());
 
       bool do_rerun = rerun && (rerun_counter % rerun_interval == 0);
 
@@ -336,12 +338,26 @@ int main(int argc, char * argv[])
         nav.cmd_trigger_remote_ammo = sentry_cmd.cmd_trigger_remote_ammo;
         nav.cmd_trigger_remote_hp = sentry_cmd.cmd_trigger_remote_hp;
 
+        // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位）
+        if (auto sc = ros2->traverse_stance_cmd()) {
+          stance_cmd.store(sc->stance_cmd);
+        }
+
         gimbal.send_nav(nav);
 
         // 电控 → 导航（帧 D 裁判/决策 + 帧 F 赛制数据）
         auto nav_fb = gimbal.nav_state();
         auto game_fb = gimbal.game_state();
         ros2->publish_referee(nav_fb, game_fb);
+
+        // 穿越姿态到位状态（帧 C state → traverse_stance_status）
+        {
+          auto gs = gimbal.state();
+          uint8_t stance_status = 0;
+          if (gs.state == 0) stance_status = 1;       // 普通姿态到位（瞄准就绪）
+          else if (gs.state == 1) stance_status = 2;  // 穿越姿态到位（过洞就绪）
+          ros2->publish_traverse_stance_status(stance_status);
+        }
 
         if (rerun) {
           rec->log("nav/hp", rerun::Scalars((float)nav_fb.current_hp));

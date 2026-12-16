@@ -50,6 +50,7 @@ struct GimbalCommand
   float pitch = 0;  // 抬头为正（若电控相反，由 Gimbal 按 pitch_sign 翻转）
   float pitch_vel = 0;
   float pitch_acc = 0;
+  uint8_t stance = 1;  // 姿态指令（TraverseStanceCmd.stance_cmd）：0=保持 1=普通 2=穿越
 };
 
 struct NavCommand
