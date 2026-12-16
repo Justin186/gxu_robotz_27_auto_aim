@@ -99,7 +99,7 @@ int main(int argc, char * argv[])
       gimbal.send(
         plan.control, plan.fire && fire,
         plan.v_yaw, plan.yaw_vel, plan.yaw_acc,
-        -plan.v_pitch, -plan.pitch_vel, -plan.pitch_acc);
+        plan.v_pitch, plan.pitch_vel, plan.pitch_acc);
 
       auto fired = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
@@ -183,7 +183,7 @@ int main(int argc, char * argv[])
         rec->log("pitch/plan_pitch", rerun::Scalars(plan.pitch));
         rec->log("pitch/plan_pitch_offset", rerun::Scalars(plan.v_pitch));
         rec->log("pitch/target_pitch", rerun::Scalars(plan.target_pitch));
-        rec->log("pitch/gimbal_pitch", rerun::Scalars(-ypr[1]));
+        rec->log("pitch/gimbal_pitch", rerun::Scalars(ypr[1]));
         rec->log("pitch/plan_pitch_vel", rerun::Scalars(plan.pitch_vel));
         rec->log("pitch/plan_pitch_acc", rerun::Scalars(plan.pitch_acc));
 

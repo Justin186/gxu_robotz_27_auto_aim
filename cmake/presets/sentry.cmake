@@ -4,15 +4,18 @@
 #   cmake -B build -DROBOT=sentry
 #
 # 需要预先安装 rerun_sdk（因为 BUILD_DEBUG=ON）
+# ROS2 导航通信已开启（BUILD_NAV=ON），需要预先装好 ROS2 humble。
+
 # ROS2 导航通信默认关着：开发机上没装 ROS2 时配置会卡在 find_package(ament_cmake)。
 # 装好 ROS2 humble 后把下面的 BUILD_NAV 改回 ON，才会编出 sentry 可执行文件。
 #
 # 注意：io/ros2/ros2.cpp 顶部那几个话题名是占位值，等导航那边把接口定下来后
 # 改那几个常量即可；src/sentry*.cpp 的流程和全向感知也仍需按 27 赛季的方案调整。
+
 set(BUILD_AUTO_AIM        ON)  # 自瞄核心
 set(BUILD_AUTO_BUFF       ON)  # 打符
 set(BUILD_OMNIPERCEPTION  ON)  # 全向感知（哨兵）
-set(BUILD_NAV             OFF)  # ROS2 通信（哨兵导航 / ROS2 仿真桥）
+set(BUILD_NAV             ON)  # ROS2 通信（哨兵导航 / ROS2 仿真桥）
 set(BUILD_SIM             OFF)  # 仿真接口（共享内存 / 仿真 IMU）
 set(BUILD_DEBUG           ON)  # 调试可视化（rerun，需预先安装 SDK）
 set(BUILD_TESTS           ON)  # 测试程序与调试工具

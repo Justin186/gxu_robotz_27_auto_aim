@@ -110,8 +110,8 @@ int main(int argc, char * argv[])
 #endif
 
   io::Camera camera(config_path);
-  io::USBCamera left_camera(left_name, config_path);
-  io::USBCamera right_camera(right_name, config_path);
+  io::USBCamera left_camera(left_name, config_path, "left");
+  io::USBCamera right_camera(right_name, config_path, "right");
 
   auto_aim::YOLO yolo(config_path, false);
   auto_aim::Solver solver(config_path);

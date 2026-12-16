@@ -9,16 +9,25 @@ using namespace std::chrono_literals;
 
 namespace io
 {
-USBCamera::USBCamera(const std::string & open_name, const std::string & config_path)
-: open_name_(open_name), quit_(false), ok_(false), queue_(1), open_count_(0)
+USBCamera::USBCamera(
+  const std::string & open_name, const std::string & config_path, const std::string & side)
+: open_name_(open_name), side_(side), quit_(false), ok_(false), queue_(1), open_count_(0)
 {
   auto yaml = tools::load(config_path);
-  image_width_ = tools::read<double>(yaml, "image_width");
-  image_height_ = tools::read<double>(yaml, "image_height");
-  usb_exposure_ = tools::read<double>(yaml, "usb_exposure");
-  usb_frame_rate_ = tools::read<double>(yaml, "usb_frame_rate");
-  usb_gamma_ = tools::read<double>(yaml, "usb_gamma");
-  usb_gain_ = tools::read<double>(yaml, "usb_gain");
+
+  // 侧向相机参数支持左右分开：优先读 {side}_{key}，缺省回退到共享 {key}
+  auto read_cam = [&yaml, &side](const std::string & key, double fallback) {
+    if (!side.empty() && yaml[side + "_" + key]) return yaml[side + "_" + key].as<double>();
+    if (yaml[key]) return yaml[key].as<double>();
+    return fallback;
+  };
+
+  image_width_ = read_cam("image_width", 1280.0);
+  image_height_ = read_cam("image_height", 720.0);
+  usb_exposure_ = static_cast<int>(read_cam("usb_exposure", 1.0));
+  usb_frame_rate_ = static_cast<int>(read_cam("usb_frame_rate", 60.0));
+  usb_gamma_ = static_cast<int>(read_cam("usb_gamma", 16.0));
+  usb_gain_ = static_cast<int>(read_cam("usb_gain", 0.0));
   try_open();
 
   // 守护线程

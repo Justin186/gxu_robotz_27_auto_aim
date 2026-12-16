@@ -12,11 +12,11 @@ set(BUILD_NAV             OFF)  # ROS2 通信（哨兵导航 / ROS2 仿真桥）
 set(BUILD_SIM             OFF)  # 仿真接口（共享内存 / 仿真 IMU）
 set(BUILD_DEBUG           ON)  # 调试可视化（rerun，需预先安装 SDK）
 set(BUILD_TESTS           ON)  # 测试程序与调试工具
-set(BUILD_CALIBRATION     OFF)  # 标定程序
+set(BUILD_CALIBRATION     ON)  # 标定程序
 
 # 目标架构 / 推理后端（见顶层 CMakeLists 里的 SP_ARCH）
 set(SP_ARCH               "x86")  # 目标架构：x86（OpenVINO）/ jetson（TensorRT）/ arm（未实现）
 
 # 云台串口（与电控的约定，见 io/gimbal/protocol.hpp / types.hpp）
 set(GIMBAL_PROTOCOL       "standard")  # 云台串口协议
-set(GIMBAL_HAS_OFFSET     ON)  # 反馈帧带 yaw/pitch 偏置（45 字节；OFF 为 43 字节）
+set(GIMBAL_HAS_OFFSET     OFF)  # 反馈帧带 yaw/pitch 偏置（45 字节；OFF 为 43 字节）

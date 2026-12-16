@@ -25,18 +25,18 @@ namespace io
 // 帧 A mode 位域（视觉 → 云台）
 enum : uint8_t
 {
-  VF_MODE_AIM          = 1 << 0,  // 开启自瞄（大 y/小 y/小 p 跟随视觉）
+  VF_MODE_AIM                = 1 << 0,  // 开启自瞄（大 y/小 y/小 p 跟随视觉）
   // bit1~2：姿态指令（2 位）
-  VF_MODE_STANCE_SHIFT = 1,
-  VF_MODE_STANCE_MASK  = 3 << VF_MODE_STANCE_SHIFT,
-  VF_STANCE_HOLD             = 0,  // 保持当前姿态
-  VF_STANCE_NORMAL           = 1,  // 恢复普通姿态（大 p 竖直）
-  VF_STANCE_TRAVERSE_ATTACK  = 2,  // 进攻过洞（大 p 水平）
-  VF_STANCE_TRAVERSE_DEFEND  = 3,  // 防御过洞
-  VF_MODE_FRIC_ON      = 1 << 3,  // 摩擦轮起转
-  VF_MODE_LOADER_ON    = 1 << 4,  // 允许拨弹
-  VF_MODE_ZERO         = 1 << 5,  // 锁住当前朝向
-  VF_MODE_SCAN_STOP    = 1 << 6,  // 1=停止扫描；0=开启扫描（反逻辑）
+  VF_MODE_STANCE_SHIFT       = 1,
+  VF_MODE_STANCE_MASK        = 3 << VF_MODE_STANCE_SHIFT,
+  VF_STANCE_HOLD             = 0,       // 保持当前姿态
+  VF_STANCE_NORMAL           = 1,       // 恢复普通姿态（大 p 竖直）
+  VF_STANCE_TRAVERSE_ATTACK  = 2,       // 进攻过洞（大 p 水平）
+  VF_STANCE_TRAVERSE_DEFEND  = 3,       // 防御过洞
+  VF_MODE_FRIC_ON            = 1 << 3,  // 摩擦轮起转
+  VF_MODE_LOADER_ON          = 1 << 4,  // 允许拨弹
+  VF_MODE_ZERO               = 1 << 5,  // 锁住当前朝向
+  VF_MODE_SCAN_STOP          = 1 << 6,  // 1=停止扫描；0=开启扫描（反逻辑）
 };
 
 // 帧 C state：状态编号 0~5（不是位域），取值见电控端 vf_c_t.state 注释

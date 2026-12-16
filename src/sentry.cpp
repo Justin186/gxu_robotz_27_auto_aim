@@ -67,7 +67,7 @@ constexpr int kLostFramesBeforeScan = 25;
 const std::string keys =
   "{help h usage ? |                       | 输出命令行参数说明}"
   "{rec            | false                 | 是否录制图像与四元数}"
-  "{@config-path   | configs/sentry.yaml | 位置参数，yaml配置文件路径 }";
+  "{@config-path   | configs/sentry.yaml   | 位置参数，yaml配置文件路径 }";
 
 int main(int argc, char * argv[])
 {
@@ -96,8 +96,8 @@ int main(int argc, char * argv[])
 
   // ---- 相机：主海康用于自瞄，左/右 USB 用于侧向寻敌 ----
   io::Camera camera(config_path);
-  io::USBCamera left_camera("video0", config_path);
-  io::USBCamera right_camera("video2", config_path);
+  io::USBCamera left_camera("video0", config_path, "left");
+  io::USBCamera right_camera("video2", config_path, "right");
 
   // ---- 自瞄 ----
   auto_aim::YOLO yolo(config_path, false);

@@ -116,8 +116,8 @@ int main(int argc, char * argv[])
 
   // ---- 相机：主海康用于自瞄，左/右 USB 用于侧向寻敌 ----
   io::Camera camera(config_path);
-  io::USBCamera left_camera("video0", config_path);
-  io::USBCamera right_camera("video2", config_path);
+  io::USBCamera left_camera("video0", config_path, "left");
+  io::USBCamera right_camera("video2", config_path, "right");
 
   // ---- 自瞄 ----
   auto_aim::YOLO yolo(config_path, false);
