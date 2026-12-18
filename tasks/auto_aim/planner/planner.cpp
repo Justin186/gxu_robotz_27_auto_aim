@@ -108,7 +108,7 @@ Plan Planner::plan(
   if (!flight) return {false};
   target.predict(flight->fly_time);
 
-  auto shoot_offset_ = 1;
+  auto shoot_offset_ = 0;
 
   // 2. Get trajectory
   double yaw0;

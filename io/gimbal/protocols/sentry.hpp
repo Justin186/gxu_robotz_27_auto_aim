@@ -167,7 +167,7 @@ struct SentryProtocol
 
   static bool rx_check(const RxFrameSpec & spec, const uint8_t * frame, tools::CrcByteOrder order)
   {
-    return tools::check_crc16(frame, spec.size, order);
+    return tools::check_crc16(frame, spec.size, order, tools::Crc16Kind::Ccitt);
   }
 
   static void rx_decode(const RxFrameSpec & spec, const uint8_t * frame, RxOut & out)
@@ -258,7 +258,8 @@ struct SentryProtocol
     f.pitch_vel = cmd.pitch_vel;
     f.pitch_acc = cmd.pitch_acc;
 
-    tools::put_crc16(reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order);
+    tools::put_crc16(
+      reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order, tools::Crc16Kind::Ccitt);
     std::memcpy(frame, &f, sizeof(f));
   }
 
@@ -275,7 +276,8 @@ struct SentryProtocol
     f.cmd_trigger_remote_ammo = cmd.cmd_trigger_remote_ammo;
     f.cmd_trigger_remote_hp = cmd.cmd_trigger_remote_hp;
 
-    tools::put_crc16(reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order);
+    tools::put_crc16(
+      reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order, tools::Crc16Kind::Ccitt);
     std::memcpy(frame, &f, sizeof(f));
   }
 };
