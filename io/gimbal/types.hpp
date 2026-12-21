@@ -8,6 +8,14 @@
 namespace io
 {
 
+// 侧向转向来源：写入哨兵帧 A 的 side 字段，会话协议用 0=左，1=右，2=无
+enum SideTurnSource : uint8_t
+{
+  SIDE_LEFT = 0,
+  SIDE_RIGHT = 1,
+  SIDE_NONE = 2,
+};
+
 enum class GimbalMode
 {
   IDLE,        // 空闲
@@ -51,6 +59,7 @@ struct GimbalCommand
   float pitch_vel = 0;
   float pitch_acc = 0;
   uint8_t stance = 1;  // 姿态指令（TraverseStanceCmd.stance_cmd）：0=保持 1=普通 2=穿越
+  uint8_t side_turn = SIDE_NONE;  // 侧向转向来源：0=左，1=右，2=无（哨兵协议专用）
 };
 
 struct NavCommand

@@ -15,7 +15,7 @@ namespace io
 // 27 赛季哨兵协议（以电控端 vision_comm.h V1.1.0 为准）
 //
 //   同一串口五帧，按帧头区分，全部 CRC16（0x1021 / 0xFFFF / 不反射，小端存放）：
-//     帧 A  视觉 → 云台  自瞄解       29 B  'S' 'P'
+//     帧 A  视觉 → 云台  自瞄解       30 B  'S' 'P'（2027-01 增加 side 字节）
 //     帧 B  视觉 → 云台  导航+决策     20 B  0xA5
 //     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'
 //     帧 D  云台 → 视觉  裁判/决策     64 B  0xB5 0xA5
@@ -37,6 +37,7 @@ enum : uint8_t
   VF_MODE_LOADER_ON          = 1 << 4,  // 允许拨弹
   VF_MODE_ZERO               = 1 << 5,  // 锁住当前朝向
   VF_MODE_SCAN_STOP          = 1 << 6,  // 1=停止扫描；0=开启扫描（反逻辑）
+  VF_MODE_SIDE_TURN          = 1 << 7,  // 1=正朝侧向相机方向转向；此时帧 A side 字段有效
 };
 
 // 帧 C state：状态编号 0~5（不是位域），取值见电控端 vf_c_t.state 注释
@@ -132,6 +133,7 @@ struct SentryProtocol
     float pitch;
     float pitch_vel;
     float pitch_acc;
+    uint8_t side;  // 侧向转向来源：0=左相机，1=右相机，2=无（配合 mode bit7 使用）
     uint16_t crc16;
   };
 
@@ -153,7 +155,7 @@ struct SentryProtocol
   static_assert(sizeof(RxFrame) == 52, "帧 C 必须是 52 字节");
   static_assert(sizeof(NavRx) == 64, "帧 D 必须是 64 字节");
   static_assert(sizeof(GameRx) == 14, "帧 F 必须是 14 字节");
-  static_assert(sizeof(TxFrame) == 29, "帧 A 必须是 29 字节");
+  static_assert(sizeof(TxFrame) == 30, "帧 A 必须是 30 字节");
   static_assert(sizeof(NavTx) == 20, "帧 B 必须是 20 字节");
 
   static constexpr size_t max_frame_size = 64;
@@ -247,6 +249,9 @@ struct SentryProtocol
     uint8_t stance = cmd.stance <= 2 ? cmd.stance : 1;
     f.mode |= static_cast<uint8_t>(stance << VF_MODE_STANCE_SHIFT);
     f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
+    // 侧向转向来源：0=左，1=右，2=无
+    f.side = cmd.side_turn <= SIDE_RIGHT ? cmd.side_turn : SIDE_NONE;
+    if (f.side != SIDE_NONE) f.mode |= VF_MODE_SIDE_TURN;
     if (cmd.fire) {
       f.mode |= VF_MODE_FRIC_ON;
       f.mode |= VF_MODE_LOADER_ON;

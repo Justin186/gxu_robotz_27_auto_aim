@@ -22,11 +22,14 @@ Perceptron::Perceptron(
   // 切到 GPU 时 side_infer_threads 不再生效
   const std::string side_device =
     yaml["side_device"] ? yaml["side_device"].as<std::string>() : "CPU";
+  // 侧向独立模型（int8 轻量），留空则复用主相机模型
+  const std::string side_model_path =
+    yaml["side_model_path"] ? yaml["side_model_path"].as<std::string>() : "";
 
   yolo_parallel1_ =
-    std::make_shared<auto_aim::YOLO>(config_path, false, side_device, side_infer_threads);
+    std::make_shared<auto_aim::YOLO>(config_path, false, side_device, side_infer_threads, side_model_path);
   yolo_parallel2_ =
-    std::make_shared<auto_aim::YOLO>(config_path, false, side_device, side_infer_threads);
+    std::make_shared<auto_aim::YOLO>(config_path, false, side_device, side_infer_threads, side_model_path);
 
   std::this_thread::sleep_for(std::chrono::seconds(2));
   threads_.emplace_back(
@@ -55,14 +58,6 @@ std::vector<DetectionResult> Perceptron::get_detection_queue()
     result.push_back(std::move(item));
   }
   return result;
-}
-
-void Perceptron::set_pause(bool pause)
-{
-  bool expected = !pause;
-  if (pause_.compare_exchange_strong(expected, pause)) {
-    tools::logger()->info("Perceptron side inference {}.", pause ? "paused" : "resumed");
-  }
 }
 
 std::unordered_map<std::string, uint64_t> Perceptron::get_frame_counts()
@@ -103,7 +98,7 @@ void Perceptron::parallel_infer(
     auto side_fps_start = std::chrono::steady_clock::now();
 
     while (!stop_flag_) {
-      // 帧率打印（每秒一次，独立于 pause：主相机推理暂停侧向时也能看到采集/推理帧率）
+      // 帧率打印（每秒一次）：侧向持续在 CPU 上推理，不随主相机状态暂停
       {
         auto fps_now = std::chrono::steady_clock::now();
         double fps_elapsed =
@@ -117,11 +112,6 @@ void Perceptron::parallel_infer(
           side_frame_cnt = 0;
           side_fps_start = fps_now;
         }
-      }
-
-      if (pause_) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        continue;
       }
 
       cv::Mat image;
@@ -138,6 +128,8 @@ void Perceptron::parallel_infer(
       }
 
       auto armors = yolo->detect(image);
+      // 过滤非敌方目标并按当前 mode 写入优先级、排序（高优先级在前）
+      decider_.filter_and_prioritize(armors);
 
       if (debug_) {
         cv::Mat view = image.clone();

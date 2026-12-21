@@ -28,7 +28,7 @@ class YOLO
 public:
   YOLO(
     const std::string & config_path, bool debug = true, const std::string & device = "",
-    int infer_threads = 0);
+    int infer_threads = 0, const std::string & model_path = "");
 
   std::list<Armor> detect(const cv::Mat & img, int frame_count = -1);
 

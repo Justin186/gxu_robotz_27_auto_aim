@@ -16,12 +16,13 @@ namespace auto_aim
 {
 
 YOLOV5::YOLOV5(
-  const std::string & config_path, bool debug, const std::string & device, int infer_threads)
+  const std::string & config_path, bool debug, const std::string & device, int infer_threads,
+  const std::string & model_path)
 : debug_(debug), detector_(config_path, false)
 {
   auto yaml = YAML::LoadFile(config_path);
 
-  model_path_ = yaml["yolov5_model_path"].as<std::string>();
+  model_path_ = model_path.empty() ? yaml["yolov5_model_path"].as<std::string>() : model_path;
   binary_threshold_ = yaml["threshold"].as<double>();
   min_confidence_ = yaml["min_confidence"].as<double>();
   int x = 0, y = 0, width = 0, height = 0;

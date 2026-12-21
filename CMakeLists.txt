@@ -302,12 +302,6 @@ if(BUILD_DEBUG)
     add_executable(auto_aim_debug_offline src/auto_aim_debug_offline.cpp)
     target_link_libraries(auto_aim_debug_offline ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
   endif()
-
-  # 哨兵自瞄调试版：MPC + Rerun 可视化 + 哨兵通信/ROS2（无侧向感知）
-  if(BUILD_AUTO_AIM AND BUILD_NAV)
-    add_executable(sentry_debug_mpc src/sentry_debug_mpc.cpp)
-    target_link_libraries(sentry_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
-  endif()
 endif()
 
 # ============================================================================
@@ -425,8 +419,7 @@ if(BUILD_NAV)
   foreach(tgt subscribe_test topic_loop_test
               sentry sentry_no_omni
               standard standard_mpc mt_auto_aim_debug
-              auto_aim_sim auto_aim_sim_shm
-              sentry_debug_mpc)
+              auto_aim_sim auto_aim_sim_shm)
     sp_link_ros2_rpath(${tgt})
   endforeach()
 endif()

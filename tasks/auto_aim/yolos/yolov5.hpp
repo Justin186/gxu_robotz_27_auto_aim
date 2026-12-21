@@ -18,7 +18,9 @@ namespace auto_aim
 class YOLOV5 : public YOLOBase
 {
 public:
-  YOLOV5(const std::string & config_path, bool debug, const std::string & device = "", int infer_threads = 0);
+  YOLOV5(
+    const std::string & config_path, bool debug, const std::string & device = "", int infer_threads = 0,
+    const std::string & model_path = "");
 
   std::list<Armor> detect(const cv::Mat & bgr_img, int frame_count) override;
 

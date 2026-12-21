@@ -25,6 +25,7 @@
 #include "tools/math_tools.hpp"
 #include "tools/recorder.hpp"
 #include "tools/thread_safe_queue.hpp"
+#include "tools/yaml.hpp"
 
 // ============================================================================
 // 27 赛季哨兵主程序的调试版：逻辑与 src/sentry.cpp 完全一致，
@@ -98,6 +99,9 @@ int main(int argc, char * argv[])
   }
   auto record = cli.get<bool>("rec");
   auto display = cli.get<bool>("display");
+  auto yaml = tools::load(config_path);
+  const double side_turn_timeout = tools::read<double>(yaml, "side_turn_timeout", 1.5);
+  const double side_turn_cooldown = tools::read<double>(yaml, "side_turn_cooldown", 0.5);
 
   // SSH/无头环境下 imshow 会因 GTK 初始化失败直接 abort，自动关掉
   const bool has_display_env =
@@ -140,6 +144,19 @@ int main(int argc, char * argv[])
     bool scanning = false;
     int lost_frames = 0;
     double scan_yaw = 0;
+
+    // 侧向转向状态：转向期间朝该侧相机方向转；主相机发现目标立即锁定，
+    // 超时仍未发现目标则停转并回自主扫描
+    bool side_turning = false;
+    bool side_turn_from_lost = false;
+    uint8_t side_source = io::SIDE_NONE;
+    double side_target_yaw = 0.0;
+    double side_target_pitch = 0.0;
+    auto_aim::ArmorPriority side_target_priority = auto_aim::ArmorPriority::fifth;
+    std::chrono::steady_clock::time_point side_turn_start =
+      std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point side_suppress_until =
+      std::chrono::steady_clock::now();
     auto last = std::chrono::steady_clock::now();
 
     while (!quit) {
@@ -150,43 +167,89 @@ int main(int argc, char * argv[])
       auto gs = gimbal.state();
       auto target = target_queue.front();
 
-      if (target.has_value()) {
-        // 正常自瞄
+      auto side = decider.select(perceptron.get_detection_queue());
+
+      auto start_side_turn = [&](const omniperception::SideObservation & obs, bool from_lost) {
+        side_turning = true;
+        side_turn_from_lost = from_lost;
+        side_source = obs.camera == "right" ? io::SIDE_RIGHT : io::SIDE_LEFT;
+        side_target_priority = obs.priority;
+        side_target_yaw = tools::limit_rad(gs.yaw + obs.delta_yaw);
+        side_target_pitch = tools::limit_rad(gs.pitch + obs.delta_pitch);
+        side_turn_start = now;
         scanning = false;
         lost_frames = 0;
+      };
 
-        auto plan = planner.plan(
-          target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset);
+      bool just_locked = false;
+      if (side_turning) {
+        bool lock_to_aim = false;
+        if (target.has_value() &&
+            (side_turn_from_lost || target->priority <= side_target_priority)) {
+          side_turning = false;
+          side_source = io::SIDE_NONE;
+          lock_to_aim = true;
+          just_locked = true;
+        }
 
-        gimbal.send(
-          plan.control, plan.fire, plan.v_yaw, plan.yaw_vel, plan.yaw_acc, plan.v_pitch,
-          plan.pitch_vel, plan.pitch_acc);
+        if (!lock_to_aim &&
+            std::chrono::duration<double>(now - side_turn_start).count() >= side_turn_timeout) {
+          side_turning = false;
+          side_source = io::SIDE_NONE;
+          side_suppress_until =
+            now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(side_turn_cooldown));
+          scanning = true;
+          scan_yaw = gs.yaw;
+          lost_frames = kLostFramesBeforeScan;
+        }
 
-      } else {
-          // 主相机没目标：用左/右 USB 相机寻找目标
-        auto cmd = decider.decide(perceptron.get_detection_queue());
+        if (side_turning) {
+          if (side.has_value()) {
+            side_source = side->camera == "right" ? io::SIDE_RIGHT : io::SIDE_LEFT;
+            side_target_priority = side->priority;
+            side_target_yaw = tools::limit_rad(gs.yaw + side->delta_yaw);
+            side_target_pitch = tools::limit_rad(gs.pitch + side->delta_pitch);
+          }
+          gimbal.send(
+            true, false, side_target_yaw, 0, 0, side_target_pitch, 0, 0, 1, side_source);
+          std::this_thread::sleep_for(kPlanPeriod);
+          continue;
+        }
+      }
 
-        if (cmd.control) {
-          // 侧向相机看到了 —— 转过去，等主相机接上
+      if (target.has_value()) {
+        const bool side_wins = !just_locked && now >= side_suppress_until && side.has_value() &&
+                               side->priority < target->priority;
+        if (side_wins) {
+          start_side_turn(*side, false);
+          gimbal.send(
+            true, false, side_target_yaw, 0, 0, side_target_pitch, 0, 0, 1, side_source);
+        } else {
           scanning = false;
           lost_frames = 0;
-          scan_yaw = tools::limit_rad(gs.yaw + cmd.yaw);
+          auto plan = planner.plan(
+            target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset);
           gimbal.send(
-            true, false, scan_yaw, 0, 0, tools::limit_rad(cmd.pitch), 0, 0);
-
+            plan.control, plan.fire, plan.v_yaw, plan.yaw_vel, plan.yaw_acc, plan.v_pitch,
+            plan.pitch_vel, plan.pitch_acc, 1, io::SIDE_NONE);
+        }
+      } else {
+        const bool side_visible = side.has_value() && now >= side_suppress_until;
+        if (side_visible) {
+          start_side_turn(*side, true);
+          gimbal.send(
+            true, false, side_target_yaw, 0, 0, side_target_pitch, 0, 0, 1, side_source);
         } else if (lost_frames < kLostFramesBeforeScan) {
-          // 刚丢目标：原地保持，别急着扫
           ++lost_frames;
-          gimbal.send(true, false, gs.yaw, 0, 0, gs.pitch, 0, 0);
-
+          gimbal.send(true, false, gs.yaw, 0, 0, gs.pitch, 0, 0, 1, io::SIDE_NONE);
         } else {
-          // 扫掠：从当前角度开始匀速转，只动 yaw，不动 pitch
           if (!scanning) {
             scanning = true;
             scan_yaw = gs.yaw;
           }
           scan_yaw = tools::limit_rad(scan_yaw + kScanSpeed * dt);
-          gimbal.send(true, false, scan_yaw, 0, 0, gs.pitch, 0, 0);
+          gimbal.send(true, false, scan_yaw, 0, 0, gs.pitch, 0, 0, 1, io::SIDE_NONE);
         }
       }
 
@@ -273,8 +336,8 @@ int main(int argc, char * argv[])
     solver.set_R_gimbal2world(q);
 
     auto armors = yolo.detect(img);
+    decider.filter_and_prioritize(armors);
     auto targets = tracker.track(armors, t);
-    perceptron.set_pause(tracker.state() != "lost");
 
     if (!targets.empty()) {
       target_queue.push(targets.front());

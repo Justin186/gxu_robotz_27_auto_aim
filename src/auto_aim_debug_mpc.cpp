@@ -31,12 +31,11 @@ const std::string keys =
   "{f              | true                   | 是否开火}"
   "{imshow         | true                   | 是否显示图像窗口}"
   "{rerun          | false                  | 是否将数据记录到Rerun}"
-  "{@config-path   | configs/sentry.yaml    | 位置参数，yaml配置文件路径 }";
+  "{@config-path   | configs/infantry3.yaml | 位置参数，yaml配置文件路径 }";
 
 int main(int argc, char * argv[])
 {
   tools::Exiter exiter;
-  // tools::Plotter plotter;
 
   cv::CommandLineParser cli(argc, argv, keys);
   auto config_path = cli.get<std::string>(0);

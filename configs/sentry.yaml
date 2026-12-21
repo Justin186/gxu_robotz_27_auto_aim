@@ -40,7 +40,15 @@ right_usb_gamma: 16
 right_usb_frame_rate: 60
 
 side_infer_threads: 6 #侧向相机CPU推理限线程数，避免抢占主循环CPU
-side_device: GPU #侧向相机推理设备(CPU/GPU)，GPU时side_infer_threads无效
+side_device: CPU #侧向相机推理设备(CPU/GPU)，GPU时side_infer_threads无效
+side_model_path: assets/0526_int8.xml #侧向独立轻量模型（int8），留空则复用主相机模型
+# 三个相机约成 120°：左/右 USB 相机相对主相机光轴的安装偏角（度，逆时针为正，偏差可在此校准）
+left_camera_yaw: 120
+right_camera_yaw: -120
+# 侧向发现目标后转向该相机：超时仍未在主相机发现目标则停转回自主扫描（秒）
+side_turn_timeout: 1.5
+# 停转后的静默冷却时间，避免侧向结果还在时原地反复起转（秒）
+side_turn_cooldown: 0.5
 
 #####-----工业相机参数-----#####
 camera_name: "hikrobot"
