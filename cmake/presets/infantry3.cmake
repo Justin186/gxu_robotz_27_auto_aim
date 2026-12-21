@@ -23,4 +23,4 @@ set(SP_ARCH               "jetson")  # 目标架构：x86（OpenVINO）/ jetson�
 
 # 云台串口（与电控的约定，见 io/gimbal/protocol.hpp / types.hpp）
 set(GIMBAL_PROTOCOL       "standard")  # 云台串口协议
-set(GIMBAL_HAS_OFFSET     ON)  # 反馈帧带 yaw/pitch 偏置（45 字节；OFF 为 43 字节）
+set(GIMBAL_HAS_OFFSET     OFF)  # 反馈帧带 yaw/pitch 偏置（45 字节；OFF 为 43 字节）

@@ -10,8 +10,8 @@ yolov8_model_path: assets/yolov8.xml
 # 步兵3 是 Jetson Nano（SP_ARCH=jetson，TensorRT），不能用 OpenVINO 的 .xml/.bin
 # .trt 是引擎序列化结果，与本机 TensorRT 版本不一致时会加载失败，
 # 那时改成 assets/0526.onnx，让程序在启动时现场构建（慢几十秒，但不挑版本）
-yolov5_model_path: assets/0526.xml
-device: GPU
+yolov5_model_path: assets/0526_fp16.trt
+device: CPU
 min_confidence: 0.8
 use_traditional: false
 
@@ -74,15 +74,15 @@ outpost_max_temp_lost_count: 75
 
 #####-----aimer参数-----#####
 yaw_offset: 0 # degree -2.5
-pitch_offset: 2  # degree 2
+pitch_offset: 2.5  # degree 2
 # comming_angle: 55 # degree
 # leaving_angle: 20 # degree
 # left_yaw_offset: -1
 # right_yaw_offset: -0.6
 decision_speed: 10 # rad/s
-high_speed_delay_time: 0.026 # s
-low_speed_delay_time: 0.03 # s
-max_armor_angle: 30 # degree
+high_speed_delay_time: 0.03 # s
+low_speed_delay_time: 0.002 # s
+max_armor_angle: 5 # degree
 defult_bullet_speed: 32 # m/s
 
 #####-----shooter参数-----#####
@@ -104,7 +104,7 @@ R_camera2gimbal: [-0.0065754783411406947, -0.042661314144385613, 0.9990679533245
 t_camera2gimbal: [0.20937702060896099, 0.096585522099164253, -0.0080226135616088008]
 
 #####-----planner-----#####
-fire_thresh: 0.005
+fire_thresh: 0.002
 
 max_yaw_acc: 100
 Q_yaw: [9e6, 0]
