@@ -53,6 +53,16 @@ auto_aim::ArmorPriority Decider::priority_of(auto_aim::ArmorName name) const
     {ArmorName::base, ArmorPriority::third},
     {ArmorName::not_armor, ArmorPriority::third}};
 
+  static const std::unordered_map<ArmorName, ArmorPriority> mode_outpost = {
+    {ArmorName::one, ArmorPriority::second},
+    {ArmorName::three, ArmorPriority::second},
+    {ArmorName::four, ArmorPriority::second},
+    {ArmorName::five, ArmorPriority::second},
+    {ArmorName::sentry, ArmorPriority::second},
+    {ArmorName::outpost, ArmorPriority::first},
+    {ArmorName::base, ArmorPriority::third},
+    {ArmorName::not_armor, ArmorPriority::fifth}};
+
   const auto & map = (mode_ == 1) ? mode1 : mode2;
   auto it = map.find(name);
   return it != map.end() ? it->second : ArmorPriority::fifth;

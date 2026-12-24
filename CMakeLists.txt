@@ -301,6 +301,12 @@ if(BUILD_DEBUG)
 
     add_executable(auto_aim_debug_offline src/auto_aim_debug_offline.cpp)
     target_link_libraries(auto_aim_debug_offline ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
+
+    # 哨兵临时调试程序：导航帧全发 0，只测云台跟随 + 自瞄（send_nav 仅哨兵协议有）
+    if(GIMBAL_PROTOCOL STREQUAL "sentry")
+      add_executable(auto_sentry_debug_mpc src/auto_sentry_debug_mpc.cpp)
+      target_link_libraries(auto_sentry_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
+    endif()
   endif()
 endif()
 

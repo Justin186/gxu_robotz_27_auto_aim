@@ -17,7 +17,7 @@ Perceptron::Perceptron(
 {
   auto yaml = YAML::LoadFile(config_path);
   const int side_infer_threads =
-    yaml["side_infer_threads"] ? yaml["side_infer_threads"].as<int>() : 0;
+    yaml["side_infer_threads"] ? yaml["side_infer_threads"].as<int>() : 4;
   // 侧向推理设备：默认 CPU（把 GPU 留给主相机），可用 side_device 切换为 GPU；
   // 切到 GPU 时 side_infer_threads 不再生效
   const std::string side_device =
