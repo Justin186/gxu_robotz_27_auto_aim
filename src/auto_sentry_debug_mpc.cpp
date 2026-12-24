@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <nlohmann/json.hpp>
 #include <opencv2/opencv.hpp>
@@ -24,6 +25,20 @@
 #include "tools/yaml.hpp"
 
 using namespace std::chrono_literals;
+
+// 帧 C state 编号 → 名称（见 io/gimbal/protocols/sentry.hpp VfState）
+static const char * vf_state_name(uint8_t s)
+{
+  switch (s) {
+    case 0: return "瞄准就绪";
+    case 1: return "过洞就绪";
+    case 2: return "过渡中";
+    case 3: return "射击就绪";
+    case 4: return "扫描中";
+    case 5: return "故障";
+    default: return "?";
+  }
+}
 
 // 哨兵版自瞄调程序（临时）：逻辑同 auto_aim_debug_mpc，
 // 区别：
@@ -91,6 +106,10 @@ int main(int argc, char * argv[])
     size_t rerun_counter = 0;
     const size_t rerun_interval = 4;
 
+    // 用于降低帧 C 终端打印频率 (200Hz -> ~8Hz)
+    size_t print_counter = 0;
+    const size_t print_interval = 25;
+
     while (!quit) {
       auto target = target_queue.front();
       auto gs = gimbal.state();
@@ -124,6 +143,52 @@ int main(int argc, char * argv[])
         } else {
           q_gimbal = shared_q;
         }
+      }
+
+      // 帧 A（视觉→电控）实际下发内容 + 帧 C（电控→视觉）回传数据，
+      // 两行原位刷新（~8Hz）。帧 A 用协议层 tx_encode 原样编码后打印，
+      // 保证 mode 位、各 float、CRC 与线上字节完全一致（side 字段不打印）。
+      if (print_counter++ % print_interval == 0) {
+        io::GimbalCommand cmd;
+        cmd.control = plan.control;
+        cmd.fire = plan.fire && fire_flag.load();
+        cmd.yaw = plan.v_yaw;
+        cmd.yaw_vel = plan.yaw_vel;
+        cmd.yaw_acc = plan.yaw_acc;
+        cmd.pitch = plan.v_pitch;
+        cmd.pitch_vel = plan.pitch_vel;
+        cmd.pitch_acc = plan.pitch_acc;
+        cmd.stance = 1;
+        cmd.side_turn = io::SIDE_NONE;
+
+        uint8_t fa[io::GimbalProtocol::tx_frame_size];
+        io::GimbalProtocol::tx_encode(cmd, fa, gimbal.crc_byte_order());
+
+        // 帧 A 布局：head[0..1] mode[2] yaw[3..6] yaw_vel[7..10] yaw_acc[11..14]
+        //             pitch[15..18] pitch_vel[19..22] pitch_acc[23..26] side[27] crc[28..29]
+        float fa_yaw, fa_yaw_vel, fa_yaw_acc, fa_pitch, fa_pitch_vel, fa_pitch_acc;
+        std::memcpy(&fa_yaw, fa + 3, 4);
+        std::memcpy(&fa_yaw_vel, fa + 7, 4);
+        std::memcpy(&fa_yaw_acc, fa + 11, 4);
+        std::memcpy(&fa_pitch, fa + 15, 4);
+        std::memcpy(&fa_pitch_vel, fa + 19, 4);
+        std::memcpy(&fa_pitch_acc, fa + 23, 4);
+        uint16_t fa_crc;
+        std::memcpy(&fa_crc, fa + sizeof(fa) - 2, 2);
+
+        fmt::print(
+          "\033[A\033[A\r\033[K"
+          "[帧A] mode=0x{:02X} yaw={:+.3f} yaw_vel={:+.3f} yaw_acc={:+.2f} "
+          "pitch={:+.3f} pitch_vel={:+.3f} pitch_acc={:+.2f} crc=0x{:04X}\n"
+          "\033[K"
+          "[帧C] state={}({}) yaw={:+.3f} pitch={:+.3f} yaw_vel={:+.3f} pitch_vel={:+.3f} "
+          "p1={:+.3f} p2={:+.3f} q=({:.3f},{:.3f},{:.3f},{:.3f}) 弹速={:.1f} 允许发弹={} 姿态={}\n",
+          (unsigned)fa[2], fa_yaw, fa_yaw_vel, fa_yaw_acc, fa_pitch, fa_pitch_vel,
+          fa_pitch_acc, (unsigned)fa_crc,
+          gs.state, vf_state_name(gs.state), gs.yaw, gs.pitch, gs.yaw_vel, gs.pitch_vel,
+          gs.p1_angle, gs.p2_angle, q_gimbal.w(), q_gimbal.x(), q_gimbal.y(), q_gimbal.z(),
+          gs.bullet_speed, gs.bullet_count, gs.posture);
+        std::fflush(stdout);
       }
       Eigen::Matrix3d R_imubody2world = q_gimbal.toRotationMatrix();
       
@@ -417,6 +482,7 @@ int main(int argc, char * argv[])
   if (plan_thread.joinable()) plan_thread.join();
   if (nav_thread.joinable()) nav_thread.join();
   gimbal.send(false, false, 0, 0, 0, 0, 0, 0);
+  fmt::print("\n");  // 帧 C 打印用的是 \r 单行刷新，退出前补换行
 
   return 0;
 }
