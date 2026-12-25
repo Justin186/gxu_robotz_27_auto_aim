@@ -23,6 +23,7 @@ Planner::Planner(const std::string & config_path)
   high_speed_delay_time_ = tools::read<double>(yaml, "high_speed_delay_time");
   low_speed_delay_time_ = tools::read<double>(yaml, "low_speed_delay_time");
   defult_bullet_speed_ = tools::read<double>(yaml, "defult_bullet_speed", 22);
+  air_resist_coeff_ = tools::read<double>(yaml, "air_resist_coeff", 0.0);
 
   auto R_gimbal2imubody_data = tools::read<std::vector<double>>(yaml, "R_gimbal2imubody");
   R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
@@ -57,7 +58,7 @@ std::optional<Planner::BallisticSolution> Planner::solve_ballistics(
         bullet_speed <= 0.0) {
       return std::nullopt;
     }
-    const tools::Trajectory trajectory(bullet_speed, distance, displacement.z());
+    const tools::Trajectory trajectory(bullet_speed, distance, displacement.z(), air_resist_coeff_);
     if (trajectory.unsolvable || !std::isfinite(trajectory.fly_time)) return std::nullopt;
 
     const double yaw = std::atan2(displacement.y(), displacement.x());

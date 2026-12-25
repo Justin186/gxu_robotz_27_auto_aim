@@ -78,7 +78,8 @@ decision_speed: 10 # rad/s
 high_speed_delay_time: 0.026 # s
 low_speed_delay_time: 0.120 # s
 max_armor_angle: 30 # degree
-defult_bullet_speed: 22 # m/s
+defult_bullet_speed: 15 # m/s
+air_resist_coeff: 0.0088 # 空气阻力系数 k (m^-1) = ½·ρ·C_d·A/m；42mm球形弹(m=44.3g)按比赛地海拔修正：长沙贺龙60m≈8.95e-3、南宁80m≈8.93e-3、重庆250m≈8.79e-3、成都500m≈8.58e-3，取普遍值8.8e-3；0=真空弹道
 
 #####-----shooter参数-----#####
 first_tolerance: 5 # 近距离射击容差，degree
