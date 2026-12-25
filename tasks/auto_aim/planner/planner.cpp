@@ -273,8 +273,6 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
     }
   }
   if (best_id < 0) throw std::runtime_error("No aim point");
-  const auto solution = solve_ballistics(xyz, bullet_speed);
-  if (!solution) throw std::runtime_error("Unsolvable bullet trajectory!");
 
   id_state = best_id; // 反馈更新选择的装甲板ID
 
@@ -286,6 +284,14 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
     debug_xyza_ = last_aim_xyza_;
   }
 
+  return aim_xyz(xyz, bullet_speed);
+}
+
+Eigen::Matrix<double, 2, 1> Planner::aim_xyz(const Eigen::Vector3d & xyz, double bullet_speed) const
+{
+  const auto solution = solve_ballistics(xyz, bullet_speed);
+  if (!solution) throw std::runtime_error("Unsolvable bullet trajectory!");
+
   const double yaw_world = tools::limit_rad(solution->yaw);
   Eigen::Vector3d v_world = tools::ypd2xyz({yaw_world, solution->pitch, 1.0});
   Eigen::Vector3d v_gimbal = R_gimbal2imubody_.transpose() * v_world;
@@ -294,20 +300,60 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
   return {ypd_gimbal[0], ypd_gimbal[1]};
 }
 
+// 供参考轨迹使用的连续 aim：在两块装甲板同样接近正对时按夹角差平滑混合，
+// 避免换面在 MPC 的离散时间网格上产生 10ms 级的阶跃量化（yaw 小锯齿）。
+Eigen::Matrix<double, 2, 1> Planner::smooth_aim(const Target & target, double bullet_speed) const
+{
+  const auto armors = target.armor_xyza_list();
+  const auto center_yaw = std::atan2(target.ekf_x()[2], target.ekf_x()[0]);
+
+  int best = -1;
+  int second = -1;
+  double best_delta = 1e10;
+  double second_delta = 1e10;
+  for (size_t i = 0; i < armors.size(); ++i) {
+    const double delta = std::abs(tools::limit_rad(armors[i][3] - center_yaw));
+    if (delta < best_delta) {
+      second_delta = best_delta;
+      second = best;
+      best_delta = delta;
+      best = static_cast<int>(i);
+    } else if (delta < second_delta) {
+      second_delta = delta;
+      second = static_cast<int>(i);
+    }
+  }
+  if (best < 0) throw std::runtime_error("No aim point");
+
+  const auto best_aim = aim_xyz(armors[best].head<3>(), bullet_speed);
+
+  constexpr double BLEND_RANGE = 0.08;  // rad
+  const double diff = second_delta - best_delta;
+  if (second < 0 || diff >= BLEND_RANGE) return best_aim;
+
+  const auto second_aim = aim_xyz(armors[second].head<3>(), bullet_speed);
+  const double w = 0.5 * (1.0 - diff / BLEND_RANGE);
+  // yaw 用角度差混合，避免两块板瞄准角跨过 ±π 时直接线性平均产生尖峰
+  Eigen::Matrix<double, 2, 1> blended;
+  blended[0] =
+    tools::limit_rad(best_aim[0] + w * tools::limit_rad(second_aim[0] - best_aim[0]));
+  blended[1] = (1.0 - w) * best_aim[1] + w * second_aim[1];
+  return blended;
+}
+
 Trajectory Planner::get_trajectory(Target target, double yaw0, double bullet_speed)
 {
   Trajectory traj;
-  int sim_id = tracking_id_; // 取当前真实帧跟踪的装甲板作为预测起点，并允许在预测中自然换面
 
   target.predict(-DT * (HALF_HORIZON + 1));
-  auto yaw_pitch_last = aim(target, bullet_speed, sim_id);
+  auto yaw_pitch_last = smooth_aim(target, bullet_speed);
 
   target.predict(DT);  // [0] = -HALF_HORIZON * DT -> [HHALF_HORIZON] = 0
-  auto yaw_pitch = aim(target, bullet_speed, sim_id);
+  auto yaw_pitch = smooth_aim(target, bullet_speed);
 
   for (int i = 0; i < HORIZON; i++) {
     target.predict(DT);
-    auto yaw_pitch_next = aim(target, bullet_speed, sim_id); // sim_id 可能在未来某帧自动切换换板
+    auto yaw_pitch_next = smooth_aim(target, bullet_speed);
 
     auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
     auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);

@@ -83,6 +83,8 @@ private:
 
   Eigen::Matrix<double, 2, 1> aim(
     const Target & target, double bullet_speed, int & id_state, bool publish_debug = false);
+  Eigen::Matrix<double, 2, 1> aim_xyz(const Eigen::Vector3d & xyz, double bullet_speed) const;
+  Eigen::Matrix<double, 2, 1> smooth_aim(const Target & target, double bullet_speed) const;
   Trajectory get_trajectory(Target target, double yaw0, double bullet_speed);
 };
 
