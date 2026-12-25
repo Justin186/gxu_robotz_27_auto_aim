@@ -111,8 +111,8 @@ void Target::predict(double dt) // 感觉这两个重载函数完全可以写在
     v1 = 1;   // 前哨站加速度方差
     v2 = 0.1;  // 前哨站角加速度方差
   } else {
-    v1 = 100;  // 加速度方差
-    v2 = 400;  // 角加速度方差
+    v1 = 25;  // 加速度方差
+    v2 = 50;  // 角加速度方差
   }
   // 根据上面提到的分段白噪声模型，下面这些系数不再是以前我们认为的经验值，而是通过实实在在的数学推导得出的
   // 原英文文献不易理解，具体可以看AI总结的推导过程：https://chat.deepseek.com/share/xxbd6uiqyqv6wlbdms
@@ -255,7 +255,10 @@ void Target::update_ypda(const Armor & armor, int id)
       {4e-3,  // 固定yaw噪声
       4e-2,  // 固定pitch噪声
       log(std::abs(delta_angle) + 1) + 1,  // 自适应距离噪声：当装甲板不在正对时（delta_angle大），距离估计不准，增大噪声
-      log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2}};  // 自适应角度噪声：距离越远，角度估计越不准
+      log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2 +
+      1.0 * std::exp(-delta_angle * delta_angle / (0.15 * 0.15))}};
+  // 装甲板朝向噪声：距离越远越不准；且装甲板正对相机（delta_angle≈0）时
+  // 平面 PnP 的 yaw 几乎不可观、误差大，需要把这一维观测权重降到接近 0
 
   // 观测噪声协方差矩阵R
   Eigen::MatrixXd R = R_dig.asDiagonal();
@@ -306,9 +309,14 @@ void Target::update_ypda(const Armor & armor, int id)
   velocity_history_.push_back({now, current_v});
   w_history_.push_back({now, current_w});
 
-  // 保证窗口内元素不超过10个（平滑多帧）
-  while (velocity_history_.size() > 10) velocity_history_.pop_front();
-  while (w_history_.size() > 10) w_history_.pop_front();
+  // 固定时间窗（约 0.3s）而非固定帧数，避免机动判定阈值随帧率变化
+  constexpr double HISTORY_WINDOW = 0.3;
+  while (
+    velocity_history_.size() > 2 &&
+    tools::delta_time(now, velocity_history_.front().first) > HISTORY_WINDOW) {
+    velocity_history_.pop_front();
+    w_history_.pop_front();
+  }
 
   // 当收集了至少两帧数据时，开始计算真实的物理加速度（过载）
   if (velocity_history_.size() >= 2) {

@@ -71,8 +71,12 @@ int main(int argc, char * argv[])
 
   auto fire_duty_window = tools::read<size_t>(yaml, "fire_duty_window", 500);
 
-  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
-  target_queue.push(std::nullopt);
+  struct TargetSnapshot {
+    std::optional<auto_aim::Target> target;
+    std::chrono::steady_clock::time_point t;
+  };
+  tools::ThreadSafeQueue<TargetSnapshot, true> target_queue(1);
+  target_queue.push({std::nullopt, std::chrono::steady_clock::now()});
 
   std::mutex shared_q_mutex;
   Eigen::Quaterniond shared_q = Eigen::Quaterniond::Identity();
@@ -90,9 +94,12 @@ int main(int argc, char * argv[])
     const size_t rerun_interval = 4;
 
     while (!quit) {
-      auto target = target_queue.front();
+      auto snapshot = target_queue.front();
+      auto target = snapshot.target;
       auto gs = gimbal.state();
-      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset);
+      // 使用目标快照对应的相机帧时间戳，保证同一帧内反复规划时预测时基一致
+      auto plan = planner.plan(
+        target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset, snapshot.t);
       // auto plan = planner.plan(target, gs.bullet_speed);
 
       gimbal.send(
@@ -342,9 +349,9 @@ int main(int argc, char * argv[])
     auto armors = yolo.detect(img);
     auto targets = tracker.track(armors, t);
     if (!targets.empty())
-      target_queue.push(targets.front());
+      target_queue.push({targets.front(), t});
     else
-      target_queue.push(std::nullopt);
+      target_queue.push({std::nullopt, t});
 
     if (imshow) {
       if (!targets.empty()) {
