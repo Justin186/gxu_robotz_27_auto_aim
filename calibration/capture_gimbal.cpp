@@ -9,7 +9,6 @@
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
-#include "tools/yaml.hpp"
 
 const std::string keys =
   "{help h usage ?  |                          | 输出命令行参数说明}"
@@ -32,14 +31,9 @@ void capture_loop(const std::string & config_path, const std::string & output_fo
   cv::Mat img;
   std::chrono::steady_clock::time_point timestamp;
 
-  // 相机倒装的画面翻转（-1=180°旋转，1=左右镜像，0=上下镜像），标定板识别需正确方向
-  auto yaml = tools::load(config_path);
-  auto flip_mode = tools::read<int>(yaml, "flip_mode", -1);
-
   int count = 0;
   while (true) {
     camera.read(img, timestamp);
-    cv::flip(img, img, flip_mode);
     Eigen::Quaterniond q = gimbal.q(timestamp);
 
     // 在图像上显示欧拉角，用来判断imuabs系的xyz正方向，同时判断imu是否存在零漂

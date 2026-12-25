@@ -55,8 +55,7 @@ camera_name: "hikrobot"
 exposure_ms: 5
 gain: 16.9
 vid_pid: "2bdf:0001"
-need_rotation: true
-flip_mode: -1  # -1=180°旋转(倒装), 1=左右镜像, 0=上下镜像；画面仍反时改这里
+need_rotation: false
 
 #####-----传统方法参数-----#####
 threshold: 150

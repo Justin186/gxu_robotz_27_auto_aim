@@ -72,10 +72,6 @@ int main(int argc, char * argv[])
   auto R_gimbal2imubody_data = tools::read<std::vector<double>>(yaml, "R_gimbal2imubody");
   Eigen::Matrix<double, 3, 3, Eigen::RowMajor> R_gimbal2imubody(R_gimbal2imubody_data.data());
 
-  // 哨兵相机倒装，仅本调试程序做软件翻转（不动 io 层，避免影响其他兵种）。
-  // -1=180°旋转(倒装)，1=左右镜像，0=上下镜像；画面仍反时改 configs/sentry.yaml 的 flip_mode。
-  auto flip_mode = tools::read<int>(yaml, "flip_mode", -1);
-
   auto fire_duty_window = tools::read<size_t>(yaml, "fire_duty_window", 500);
 
   tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
@@ -365,7 +361,6 @@ int main(int argc, char * argv[])
 
   while (!exiter.exit()) {
     camera.read(img, t);
-    cv::flip(img, img, flip_mode);  // 相机倒装的画面翻转（仅哨兵调试程序）
     auto now = std::chrono::steady_clock::now();
     double fps = 1.0 / std::chrono::duration<double>(now - last_t).count();
     last_t = now;
