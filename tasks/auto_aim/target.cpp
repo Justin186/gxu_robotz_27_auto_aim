@@ -300,7 +300,20 @@ void Target::update_ypda(const Armor & armor, int id)
   }
 
   ekf_.update(z, H, R, h, z_subtract); // 送进EKF进行更新
-  
+
+  // 弱先验：长/短轴半径差 l 应接近 0。静态姿态下若只用斜视装甲板观测，
+  // PnP 深度偏置会被当成真实几何，把 r/l 推向极端值（r 触界导致 diverged）
+  {
+    constexpr int L_IDX = 9;
+    constexpr double L_PRIOR_SIGMA = 0.10;  // m
+    const double S = ekf_.P(L_IDX, L_IDX) + L_PRIOR_SIGMA * L_PRIOR_SIGMA;
+    const Eigen::VectorXd K = ekf_.P.col(L_IDX) / S;
+    ekf_.x += K * (0.0 - ekf_.x[L_IDX]);
+    ekf_.x[6] = tools::limit_rad(ekf_.x[6]);
+    ekf_.P -= K * ekf_.P.row(L_IDX);
+    ekf_.P = 0.5 * (ekf_.P + ekf_.P.transpose());
+  }
+
   // 提取更新后的速度，送入滑动窗口以计算真实的物理加速度
   Eigen::Vector3d current_v(ekf_.x[1], ekf_.x[3], ekf_.x[5]);
   double current_w = ekf_.x[7];
