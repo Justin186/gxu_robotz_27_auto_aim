@@ -177,8 +177,17 @@ void Target::update(const Armor & armor) // EKF中的第二大步：更新
   for (int i = 0; i < 3; i++) {
     const auto & xyza = xyza_i_list[i].first;
     Eigen::Vector3d ypd = tools::xyz2ypd(xyza.head(3));
-    // 计算装甲板朝向误差和观测方向（装甲板相对于相机的yaw角）误差的总和
-    auto angle_error = std::abs(tools::limit_rad(armor.ypr_in_world[0] - xyza[3])) +
+    // 计算装甲板朝向误差和观测方向（装甲板相对于相机的yaw角）误差的总和；
+    // yaw 有多个候选时取与模型夹角误差最小的候选，避免镜像解导致匹配选错板
+    double min_yaw_error = 1e10;
+    if (armor.yaw_candidates.empty()) {
+      min_yaw_error = std::abs(tools::limit_rad(armor.ypr_in_world[0] - xyza[3]));
+    }
+    for (double cand : armor.yaw_candidates) {
+      min_yaw_error =
+        std::min(min_yaw_error, std::abs(tools::limit_rad(cand - xyza[3])));
+    }
+    auto angle_error = min_yaw_error +
                        std::abs(tools::limit_rad(armor.ypd_in_world[0] - ypd[0]));
 
     // 增加滞回机制(Hysteresis)：如果当前候选的并不是上一帧匹配的装甲板，赋予一个切换惩罚。
@@ -212,7 +221,28 @@ void Target::update(const Armor & armor) // EKF中的第二大步：更新
   last_id = id;
   update_count_++;
 
-  update_ypda(armor, id);
+  // yaw 镜像歧义消解：有多个候选时，结合"装甲板位置相对目标中心的径向方向"选择；
+  // 模型朝向只作弱先验，避免转速估计滞后时把正确分支压掉
+  Armor obs = armor;
+  if (!armor.yaw_candidates.empty()) {
+    const auto & xyza = xyza_list[id];
+    const double radial_yaw =
+      std::atan2(ekf_.x[2] - armor.xyz_in_world[1], ekf_.x[0] - armor.xyz_in_world[0]);
+    double best_score = 1e10;
+    double best_yaw = armor.ypr_in_world[0];
+    for (double cand : armor.yaw_candidates) {
+      const double d_radial = std::abs(tools::limit_rad(cand - radial_yaw));
+      const double d_model = std::abs(tools::limit_rad(cand - xyza[3]));
+      const double score = d_radial + 0.25 * d_model;
+      if (score < best_score) {
+        best_score = score;
+        best_yaw = cand;
+      }
+    }
+    obs.ypr_in_world[0] = best_yaw;
+  }
+
+  update_ypda(obs, id);
 }
 
 void Target::update_ypda(const Armor & armor, int id)
@@ -291,12 +321,10 @@ void Target::update_ypda(const Armor & armor, int id)
   // 这里用的是更新前的预测残差，超过阈值就直接丢弃这一帧。
   Eigen::VectorXd z_pred = h(ekf_.x);
   Eigen::VectorXd innovation = z_subtract(z, z_pred);
-  // 单维鲁棒门限：yaw 残差异常大（镜像歧义/误匹配）时只忽略 yaw 维度，
-  // 保留位置与距离观测，避免把 theta/w 拉偏造成规划毛刺
-  if (std::abs(innovation[3]) > 0.12) {
-    R_dig[3] = 1e6;
-    R = R_dig.asDiagonal();
-  }
+  // 注意：不要因为单帧 yaw 残差大就直接把 yaw 维 R 设为 1e6。目标减速/反向时
+  // 若预测 w 滞后，yaw 残差会持续较大；硬屏蔽会让 theta/w 永远无法纠正
+  // （表现为转速反向或大幅减速后估计仍保持原高速旋转）。
+  // yaw 观测的可信度已经由 R_dig 中随视角增大的噪声项来调节。
   Eigen::MatrixXd S = H * ekf_.P * H.transpose() + R;
   double nis_pred = innovation.transpose() * S.inverse() * innovation;
   constexpr double nis_gate_threshold = 16.0;

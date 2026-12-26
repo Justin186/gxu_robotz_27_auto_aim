@@ -2,6 +2,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "tools/logger.hpp"
@@ -268,6 +269,7 @@ void Solver::optimize_yaw(Armor & armor) const
   constexpr double SEARCH_RANGE = 140.0;  // degree
   constexpr double HALF_RANGE = 70.0;
   constexpr double COARSE_STEP = 2.0;     // degree
+  constexpr int COARSE_N = static_cast<int>(SEARCH_RANGE / COARSE_STEP) + 1;
   // 在云台朝向附近 ±70° 搜索（不提前 wrap yaw0，避免搜索区间被平移）
   const double yaw_origin = gimbal_ypr[0] - HALF_RANGE * CV_PI / 180.0;
 
@@ -277,45 +279,75 @@ void Solver::optimize_yaw(Armor & armor) const
     return armor_reprojection_error(armor, yaw, 0.0);
   };
 
-  // 2° 粗搜找到全局最优附近
-  double best_offset = 0.0;
-  double min_error = 1e10;
-  for (int i = 0; i <= static_cast<int>(SEARCH_RANGE); i += static_cast<int>(COARSE_STEP)) {
-    double offset = static_cast<double>(i);
-    double error = error_at(offset);
-    if (error < min_error) {
-      min_error = error;
-      best_offset = offset;
-    }
+  // 2° 粗搜采样
+  std::vector<double> coarse_err(COARSE_N);
+  for (int i = 0; i < COARSE_N; ++i) {
+    coarse_err[i] = error_at(i * COARSE_STEP);
   }
 
-  // 在最优粗搜点附近用黄金分割连续细化，避免 1° 量化台阶
-  double a = std::max(0.0, best_offset - COARSE_STEP);
-  double b = std::min(SEARCH_RANGE, best_offset + COARSE_STEP);
-  constexpr double GR = 0.6180339887498949;
-  double c = b - GR * (b - a);
-  double d = a + GR * (b - a);
-  double fc = error_at(c);
-  double fd = error_at(d);
-  for (int iter = 0; iter < 12; ++iter) {
-    if (fc < fd) {
-      b = d;
-      d = c;
-      fd = fc;
-      c = b - GR * (b - a);
-      fc = error_at(c);
-    } else {
-      a = c;
-      c = d;
-      fc = fd;
-      d = a + GR * (b - a);
-      fd = error_at(d);
+  auto refine = [&](double center_offset) -> std::pair<double, double> {
+    double a = std::max(0.0, center_offset - COARSE_STEP);
+    double b = std::min(SEARCH_RANGE, center_offset + COARSE_STEP);
+    constexpr double GR = 0.6180339887498949;
+    double c = b - GR * (b - a);
+    double d = a + GR * (b - a);
+    double fc = error_at(c);
+    double fd = error_at(d);
+    for (int iter = 0; iter < 12; ++iter) {
+      if (fc < fd) {
+        b = d;
+        d = c;
+        fd = fc;
+        c = b - GR * (b - a);
+        fc = error_at(c);
+      } else {
+        a = c;
+        c = d;
+        fc = fd;
+        d = a + GR * (b - a);
+        fd = error_at(d);
+      }
+    }
+    double off = 0.5 * (a + b);
+    return {off, error_at(off)};
+  };
+
+  // 收集所有粗搜局部极小值（正对附近的平面目标 yaw 可能有两个镜像局部极小）
+  struct Minimum
+  {
+    double offset;
+    double error;
+  };
+  std::vector<Minimum> minima;
+  for (int i = 0; i < COARSE_N; ++i) {
+    bool le_left = (i == 0) || (coarse_err[i] <= coarse_err[i - 1]);
+    bool le_right = (i == COARSE_N - 1) || (coarse_err[i] <= coarse_err[i + 1]);
+    bool strict = (i == 0) || (coarse_err[i] < coarse_err[i - 1]) || (i == COARSE_N - 1) ||
+                  (coarse_err[i] < coarse_err[i + 1]);
+    if (le_left && le_right && strict) {
+      auto [off, err] = refine(i * COARSE_STEP);
+      minima.push_back({off, err});
     }
   }
-  best_offset = 0.5 * (a + b);
+  if (minima.empty()) {
+    minima.push_back({0.0, 0.0});
+  }
+  std::sort(minima.begin(), minima.end(), [](const Minimum & a, const Minimum & b) {
+    return a.error < b.error;
+  });
+
+  const double best_err = minima.front().error;
+  armor.yaw_candidates.clear();
+  // 保留重投影误差接近最优的候选，供上层结合目标几何/时序消歧
+  for (const auto & m : minima) {
+    if (m.error <= best_err * 1.5 + 3.0 && armor.yaw_candidates.size() < 4) {
+      armor.yaw_candidates.push_back(
+        tools::limit_rad(yaw_origin + m.offset * CV_PI / 180.0));
+    }
+  }
 
   armor.yaw_raw = armor.ypr_in_world[0];
-  armor.ypr_in_world[0] = tools::limit_rad(yaw_origin + best_offset * CV_PI / 180.0);
+  armor.ypr_in_world[0] = armor.yaw_candidates.front();
 }
 
 double Solver::SJTU_cost(
