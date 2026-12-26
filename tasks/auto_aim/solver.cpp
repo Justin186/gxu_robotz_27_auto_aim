@@ -2,6 +2,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "tools/logger.hpp"
@@ -57,10 +58,40 @@ void Solver::solve(Armor & armor) const
   const auto & object_points =
     (armor.type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
 
+  // IPPE 在平面目标接近正对时会给出两组镜像解（armor pitch 约为 ±15°），
+  // 必须按装甲板安装倾角先验挑选，否则 yaw / 位置会在两解之间跳变
   cv::Vec3d rvec, tvec;
-  cv::solvePnP(
-    object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
+  std::vector<cv::Vec3d> rvecs, tvecs;
+  const int sol_count = cv::solvePnPGeneric(
+    object_points, armor.points, camera_matrix_, distort_coeffs_, rvecs, tvecs, false,
     cv::SOLVEPNP_IPPE);
+  if (sol_count <= 0) {
+    cv::solvePnP(
+      object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
+      cv::SOLVEPNP_IPPE);
+  } else if (sol_count == 1) {
+    rvec = rvecs[0];
+    tvec = tvecs[0];
+  } else {
+    const double expected_pitch =
+      (armor.name == ArmorName::outpost ? -15.0 : 15.0) * CV_PI / 180.0;
+    double best_score = 1e10;
+    for (int i = 0; i < sol_count; ++i) {
+      cv::Mat cand_rmat;
+      cv::Rodrigues(rvecs[i], cand_rmat);
+      Eigen::Matrix3d cand_R_armor2camera;
+      cv::cv2eigen(cand_rmat, cand_R_armor2camera);
+      Eigen::Matrix3d cand_R_armor2world =
+        R_gimbal2world_ * R_camera2gimbal_ * cand_R_armor2camera;
+      auto cand_ypr = tools::eulers(cand_R_armor2world, 2, 1, 0);
+      double score = std::abs(cand_ypr[1] - expected_pitch);
+      if (score < best_score) {
+        best_score = score;
+        rvec = rvecs[i];
+        tvec = tvecs[i];
+      }
+    }
+  }
 
   Eigen::Vector3d xyz_in_camera;
   cv::cv2eigen(tvec, xyz_in_camera);
@@ -140,10 +171,40 @@ double Solver::oupost_reprojection_error(Armor armor, const double & pitch)
   const auto & object_points =
     (armor.type == ArmorType::big) ? BIG_ARMOR_POINTS : SMALL_ARMOR_POINTS;
 
+  // IPPE 在平面目标接近正对时会给出两组镜像解（armor pitch 约为 ±15°），
+  // 必须按装甲板安装倾角先验挑选，否则 yaw / 位置会在两解之间跳变
   cv::Vec3d rvec, tvec;
-  cv::solvePnP(
-    object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
+  std::vector<cv::Vec3d> rvecs, tvecs;
+  const int sol_count = cv::solvePnPGeneric(
+    object_points, armor.points, camera_matrix_, distort_coeffs_, rvecs, tvecs, false,
     cv::SOLVEPNP_IPPE);
+  if (sol_count <= 0) {
+    cv::solvePnP(
+      object_points, armor.points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
+      cv::SOLVEPNP_IPPE);
+  } else if (sol_count == 1) {
+    rvec = rvecs[0];
+    tvec = tvecs[0];
+  } else {
+    const double expected_pitch =
+      (armor.name == ArmorName::outpost ? -15.0 : 15.0) * CV_PI / 180.0;
+    double best_score = 1e10;
+    for (int i = 0; i < sol_count; ++i) {
+      cv::Mat cand_rmat;
+      cv::Rodrigues(rvecs[i], cand_rmat);
+      Eigen::Matrix3d cand_R_armor2camera;
+      cv::cv2eigen(cand_rmat, cand_R_armor2camera);
+      Eigen::Matrix3d cand_R_armor2world =
+        R_gimbal2world_ * R_camera2gimbal_ * cand_R_armor2camera;
+      auto cand_ypr = tools::eulers(cand_R_armor2world, 2, 1, 0);
+      double score = std::abs(cand_ypr[1] - expected_pitch);
+      if (score < best_score) {
+        best_score = score;
+        rvec = rvecs[i];
+        tvec = tvecs[i];
+      }
+    }
+  }
 
   Eigen::Vector3d xyz_in_camera;
   cv::cv2eigen(tvec, xyz_in_camera);
@@ -205,24 +266,88 @@ void Solver::optimize_yaw(Armor & armor) const
 {
   Eigen::Vector3d gimbal_ypr = tools::eulers(R_gimbal2world_, 2, 1, 0);
 
-  constexpr double SEARCH_RANGE = 140;  // degree
-  auto yaw0 = tools::limit_rad(gimbal_ypr[0] - SEARCH_RANGE / 2 * CV_PI / 180.0);
+  constexpr double SEARCH_RANGE = 140.0;  // degree
+  constexpr double HALF_RANGE = 70.0;
+  constexpr double COARSE_STEP = 2.0;     // degree
+  constexpr int COARSE_N = static_cast<int>(SEARCH_RANGE / COARSE_STEP) + 1;
+  // 在云台朝向附近 ±70° 搜索（不提前 wrap yaw0，避免搜索区间被平移）
+  const double yaw_origin = gimbal_ypr[0] - HALF_RANGE * CV_PI / 180.0;
 
-  auto min_error = 1e10;
-  auto best_yaw = armor.ypr_in_world[0];
+  // 偏移角(度，0..140)到重投影误差
+  auto error_at = [&](double offset_deg) {
+    double yaw = tools::limit_rad(yaw_origin + offset_deg * CV_PI / 180.0);
+    return armor_reprojection_error(armor, yaw, 0.0);
+  };
 
-  for (int i = 0; i < SEARCH_RANGE; i++) {
-    double yaw = tools::limit_rad(yaw0 + i * CV_PI / 180.0);
-    auto error = armor_reprojection_error(armor, yaw, (i - SEARCH_RANGE / 2) * CV_PI / 180.0);
+  // 2° 粗搜采样
+  std::vector<double> coarse_err(COARSE_N);
+  for (int i = 0; i < COARSE_N; ++i) {
+    coarse_err[i] = error_at(i * COARSE_STEP);
+  }
 
-    if (error < min_error) {
-      min_error = error;
-      best_yaw = yaw;
+  auto refine = [&](double center_offset) -> std::pair<double, double> {
+    double a = std::max(0.0, center_offset - COARSE_STEP);
+    double b = std::min(SEARCH_RANGE, center_offset + COARSE_STEP);
+    constexpr double GR = 0.6180339887498949;
+    double c = b - GR * (b - a);
+    double d = a + GR * (b - a);
+    double fc = error_at(c);
+    double fd = error_at(d);
+    for (int iter = 0; iter < 12; ++iter) {
+      if (fc < fd) {
+        b = d;
+        d = c;
+        fd = fc;
+        c = b - GR * (b - a);
+        fc = error_at(c);
+      } else {
+        a = c;
+        c = d;
+        fc = fd;
+        d = a + GR * (b - a);
+        fd = error_at(d);
+      }
+    }
+    double off = 0.5 * (a + b);
+    return {off, error_at(off)};
+  };
+
+  // 收集所有粗搜局部极小值（正对附近的平面目标 yaw 可能有两个镜像局部极小）
+  struct Minimum
+  {
+    double offset;
+    double error;
+  };
+  std::vector<Minimum> minima;
+  for (int i = 0; i < COARSE_N; ++i) {
+    bool le_left = (i == 0) || (coarse_err[i] <= coarse_err[i - 1]);
+    bool le_right = (i == COARSE_N - 1) || (coarse_err[i] <= coarse_err[i + 1]);
+    bool strict = (i == 0) || (coarse_err[i] < coarse_err[i - 1]) || (i == COARSE_N - 1) ||
+                  (coarse_err[i] < coarse_err[i + 1]);
+    if (le_left && le_right && strict) {
+      auto [off, err] = refine(i * COARSE_STEP);
+      minima.push_back({off, err});
+    }
+  }
+  if (minima.empty()) {
+    minima.push_back({0.0, 0.0});
+  }
+  std::sort(minima.begin(), minima.end(), [](const Minimum & a, const Minimum & b) {
+    return a.error < b.error;
+  });
+
+  const double best_err = minima.front().error;
+  armor.yaw_candidates.clear();
+  // 保留重投影误差接近最优的候选，供上层结合目标几何/时序消歧
+  for (const auto & m : minima) {
+    if (m.error <= best_err * 1.5 + 3.0 && armor.yaw_candidates.size() < 4) {
+      armor.yaw_candidates.push_back(
+        tools::limit_rad(yaw_origin + m.offset * CV_PI / 180.0));
     }
   }
 
   armor.yaw_raw = armor.ypr_in_world[0];
-  armor.ypr_in_world[0] = best_yaw;
+  armor.ypr_in_world[0] = armor.yaw_candidates.front();
 }
 
 double Solver::SJTU_cost(

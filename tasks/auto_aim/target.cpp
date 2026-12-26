@@ -111,8 +111,8 @@ void Target::predict(double dt) // 感觉这两个重载函数完全可以写在
     v1 = 1;   // 前哨站加速度方差
     v2 = 0.1;  // 前哨站角加速度方差
   } else {
-    v1 = 100;  // 加速度方差
-    v2 = 400;  // 角加速度方差
+    v1 = 25;  // 加速度方差
+    v2 = 50;  // 角加速度方差
   }
   // 根据上面提到的分段白噪声模型，下面这些系数不再是以前我们认为的经验值，而是通过实实在在的数学推导得出的
   // 原英文文献不易理解，具体可以看AI总结的推导过程：https://chat.deepseek.com/share/xxbd6uiqyqv6wlbdms
@@ -177,8 +177,17 @@ void Target::update(const Armor & armor) // EKF中的第二大步：更新
   for (int i = 0; i < 3; i++) {
     const auto & xyza = xyza_i_list[i].first;
     Eigen::Vector3d ypd = tools::xyz2ypd(xyza.head(3));
-    // 计算装甲板朝向误差和观测方向（装甲板相对于相机的yaw角）误差的总和
-    auto angle_error = std::abs(tools::limit_rad(armor.ypr_in_world[0] - xyza[3])) +
+    // 计算装甲板朝向误差和观测方向（装甲板相对于相机的yaw角）误差的总和；
+    // yaw 有多个候选时取与模型夹角误差最小的候选，避免镜像解导致匹配选错板
+    double min_yaw_error = 1e10;
+    if (armor.yaw_candidates.empty()) {
+      min_yaw_error = std::abs(tools::limit_rad(armor.ypr_in_world[0] - xyza[3]));
+    }
+    for (double cand : armor.yaw_candidates) {
+      min_yaw_error =
+        std::min(min_yaw_error, std::abs(tools::limit_rad(cand - xyza[3])));
+    }
+    auto angle_error = min_yaw_error +
                        std::abs(tools::limit_rad(armor.ypd_in_world[0] - ypd[0]));
 
     // 增加滞回机制(Hysteresis)：如果当前候选的并不是上一帧匹配的装甲板，赋予一个切换惩罚。
@@ -212,7 +221,28 @@ void Target::update(const Armor & armor) // EKF中的第二大步：更新
   last_id = id;
   update_count_++;
 
-  update_ypda(armor, id);
+  // yaw 镜像歧义消解：有多个候选时，结合"装甲板位置相对目标中心的径向方向"选择；
+  // 模型朝向只作弱先验，避免转速估计滞后时把正确分支压掉
+  Armor obs = armor;
+  if (!armor.yaw_candidates.empty()) {
+    const auto & xyza = xyza_list[id];
+    const double radial_yaw =
+      std::atan2(ekf_.x[2] - armor.xyz_in_world[1], ekf_.x[0] - armor.xyz_in_world[0]);
+    double best_score = 1e10;
+    double best_yaw = armor.ypr_in_world[0];
+    for (double cand : armor.yaw_candidates) {
+      const double d_radial = std::abs(tools::limit_rad(cand - radial_yaw));
+      const double d_model = std::abs(tools::limit_rad(cand - xyza[3]));
+      const double score = d_radial + 0.25 * d_model;
+      if (score < best_score) {
+        best_score = score;
+        best_yaw = cand;
+      }
+    }
+    obs.ypr_in_world[0] = best_yaw;
+  }
+
+  update_ypda(obs, id);
 }
 
 void Target::update_ypda(const Armor & armor, int id)
@@ -249,13 +279,18 @@ void Target::update_ypda(const Armor & armor, int id)
   Eigen::MatrixXd H = h_jacobian(ekf_.x, id);
   // Eigen::VectorXd R_dig{{4e-3, 4e-3, 1, 9e-2}};
   auto center_yaw = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]); // 计算车身朝向
-  auto delta_angle = tools::limit_rad(armor.ypr_in_world[0] - center_yaw); // 装甲板朝向与车身朝向的夹角
+  // 用模型预测的装甲板朝向估计视角，避免用带噪声的观测 ypr 决定自身权重
+  const double predicted_armor_yaw =
+    tools::limit_rad(ekf_.x[6] + id * 2 * CV_PI / armor_num_);
+  auto delta_angle = tools::limit_rad(predicted_armor_yaw - center_yaw);
   // 算出观测噪声协方差矩阵R的对角线元素
   Eigen::VectorXd R_dig{
       {4e-3,  // 固定yaw噪声
       4e-2,  // 固定pitch噪声
       log(std::abs(delta_angle) + 1) + 1,  // 自适应距离噪声：当装甲板不在正对时（delta_angle大），距离估计不准，增大噪声
-      log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2}};  // 自适应角度噪声：距离越远，角度估计越不准
+      0.25 + 1.0 * std::exp(-delta_angle * delta_angle / (0.25 * 0.25))}};
+  // 装甲板朝向噪声：平面 PnP/optimize_yaw 在正对相机附近存在镜像歧义，yaw 噪声很大，
+  // 给较大基础噪声并在正对时进一步加大权重衰减
 
   // 观测噪声协方差矩阵R
   Eigen::MatrixXd R = R_dig.asDiagonal();
@@ -286,6 +321,10 @@ void Target::update_ypda(const Armor & armor, int id)
   // 这里用的是更新前的预测残差，超过阈值就直接丢弃这一帧。
   Eigen::VectorXd z_pred = h(ekf_.x);
   Eigen::VectorXd innovation = z_subtract(z, z_pred);
+  // 注意：不要因为单帧 yaw 残差大就直接把 yaw 维 R 设为 1e6。目标减速/反向时
+  // 若预测 w 滞后，yaw 残差会持续较大；硬屏蔽会让 theta/w 永远无法纠正
+  // （表现为转速反向或大幅减速后估计仍保持原高速旋转）。
+  // yaw 观测的可信度已经由 R_dig 中随视角增大的噪声项来调节。
   Eigen::MatrixXd S = H * ekf_.P * H.transpose() + R;
   double nis_pred = innovation.transpose() * S.inverse() * innovation;
   constexpr double nis_gate_threshold = 16.0;
@@ -297,7 +336,20 @@ void Target::update_ypda(const Armor & armor, int id)
   }
 
   ekf_.update(z, H, R, h, z_subtract); // 送进EKF进行更新
-  
+
+  // 弱先验：长/短轴半径差 l 应接近 0。静态姿态下若只用斜视装甲板观测，
+  // PnP 深度偏置会被当成真实几何，把 r/l 推向极端值（r 触界导致 diverged）
+  {
+    constexpr int L_IDX = 9;
+    constexpr double L_PRIOR_SIGMA = 0.10;  // m
+    const double S = ekf_.P(L_IDX, L_IDX) + L_PRIOR_SIGMA * L_PRIOR_SIGMA;
+    const Eigen::VectorXd K = ekf_.P.col(L_IDX) / S;
+    ekf_.x += K * (0.0 - ekf_.x[L_IDX]);
+    ekf_.x[6] = tools::limit_rad(ekf_.x[6]);
+    ekf_.P -= K * ekf_.P.row(L_IDX);
+    ekf_.P = 0.5 * (ekf_.P + ekf_.P.transpose());
+  }
+
   // 提取更新后的速度，送入滑动窗口以计算真实的物理加速度
   Eigen::Vector3d current_v(ekf_.x[1], ekf_.x[3], ekf_.x[5]);
   double current_w = ekf_.x[7];
@@ -306,9 +358,14 @@ void Target::update_ypda(const Armor & armor, int id)
   velocity_history_.push_back({now, current_v});
   w_history_.push_back({now, current_w});
 
-  // 保证窗口内元素不超过10个（平滑多帧）
-  while (velocity_history_.size() > 10) velocity_history_.pop_front();
-  while (w_history_.size() > 10) w_history_.pop_front();
+  // 固定时间窗（约 0.3s）而非固定帧数，避免机动判定阈值随帧率变化
+  constexpr double HISTORY_WINDOW = 0.3;
+  while (
+    velocity_history_.size() > 2 &&
+    tools::delta_time(now, velocity_history_.front().first) > HISTORY_WINDOW) {
+    velocity_history_.pop_front();
+    w_history_.pop_front();
+  }
 
   // 当收集了至少两帧数据时，开始计算真实的物理加速度（过载）
   if (velocity_history_.size() >= 2) {

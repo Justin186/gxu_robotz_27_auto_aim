@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <nlohmann/json.hpp>
 #include <opencv2/opencv.hpp>
@@ -30,17 +31,16 @@ const std::string keys =
   "{f              | true                   | 是否开火}"
   "{imshow         | true                   | 是否显示图像窗口}"
   "{rerun          | false                  | 是否将数据记录到Rerun}"
-  "{@config-path   | configs/sentry.yaml    | 位置参数，yaml配置文件路径 }";
+  "{@config-path   | configs/infantry3.yaml | 位置参数，yaml配置文件路径 }";
 
 int main(int argc, char * argv[])
 {
   tools::Exiter exiter;
-  // tools::Plotter plotter;
 
   cv::CommandLineParser cli(argc, argv, keys);
   auto config_path = cli.get<std::string>(0);
   auto rerun_ip = cli.get<std::string>("ip");
-  auto fire = cli.get<bool>("f");
+  std::atomic<bool> fire_flag{cli.get<bool>("f")};
   auto imshow = cli.get<bool>("imshow");
   auto rerun = cli.get<bool>("rerun");
 
@@ -71,8 +71,12 @@ int main(int argc, char * argv[])
 
   auto fire_duty_window = tools::read<size_t>(yaml, "fire_duty_window", 500);
 
-  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
-  target_queue.push(std::nullopt);
+  struct TargetSnapshot {
+    std::optional<auto_aim::Target> target;
+    std::chrono::steady_clock::time_point t;
+  };
+  tools::ThreadSafeQueue<TargetSnapshot, true> target_queue(1);
+  target_queue.push({std::nullopt, std::chrono::steady_clock::now()});
 
   std::mutex shared_q_mutex;
   Eigen::Quaterniond shared_q = Eigen::Quaterniond::Identity();
@@ -90,18 +94,26 @@ int main(int argc, char * argv[])
     const size_t rerun_interval = 4;
 
     while (!quit) {
-      auto target = target_queue.front();
+      auto snapshot = target_queue.front();
+      auto target = snapshot.target;
       auto gs = gimbal.state();
-      auto plan = planner.plan(target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset);
+      // 使用目标快照对应的相机帧时间戳，保证同一帧内反复规划时预测时基一致
+      auto plan = planner.plan(
+        target, gs.bullet_speed, gs.yaw, gs.pitch, gs.yaw_offset, gs.pitch_offset, snapshot.t);
       // auto plan = planner.plan(target, gs.bullet_speed);
 
       gimbal.send(
-        plan.control, plan.fire && fire,
+        plan.control, plan.fire && fire_flag.load(),
         plan.v_yaw, plan.yaw_vel, plan.yaw_acc,
-        -plan.v_pitch, -plan.pitch_vel, -plan.pitch_acc);
+        plan.v_pitch, plan.pitch_vel, plan.pitch_acc);
 
       auto fired = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
+
+      // 始终即时发送 fired 到 Rerun（不走缩频），以免丢失发射事件
+      if (rec.has_value()) {
+        rec->log("fire/fired", rerun::Scalars(fired ? 1.0f : 0.0f));
+      }
 
       // 实时记录一下yaw和pitch的角度，让它们在Rerun上产生时间序列图表，类似PlotJuggler
       bool do_rerun = rerun && (rerun_counter % rerun_interval == 0);
@@ -182,12 +194,14 @@ int main(int argc, char * argv[])
         rec->log("pitch/plan_pitch", rerun::Scalars(plan.pitch));
         rec->log("pitch/plan_pitch_offset", rerun::Scalars(plan.v_pitch));
         rec->log("pitch/target_pitch", rerun::Scalars(plan.target_pitch));
-        rec->log("pitch/gimbal_pitch", rerun::Scalars(-ypr[1]));
+        rec->log("pitch/gimbal_pitch", rerun::Scalars(ypr[1]));
         rec->log("pitch/plan_pitch_vel", rerun::Scalars(plan.pitch_vel));
         rec->log("pitch/plan_pitch_acc", rerun::Scalars(plan.pitch_acc));
 
         rec->log("fire/fired", rerun::Scalars(fired ? 1.0f : 0.0f));
+        rec->log("fire/bullet_count", rerun::Scalars(gs.bullet_count));
         rec->log("fire/plan_fire", rerun::Scalars(plan.fire ? 1.0f : 0.0f));
+        rec->log("fire/true_fire", rerun::Scalars(plan.fire && fire_flag.load() ? 1.0f : 0.0f));
         rec->log("fire/bullet_speed", rerun::Scalars(gs.bullet_speed));
         rec->log("fire/duty_cycle", rerun::Scalars(fire_duty));
       }
@@ -314,6 +328,8 @@ int main(int argc, char * argv[])
   cv::Mat img;
   std::chrono::steady_clock::time_point t;
   auto last_t = std::chrono::steady_clock::now();
+  auto fps_start = last_t;
+  int fps_count = 0;
 
   while (!exiter.exit()) {
     camera.read(img, t);
@@ -333,9 +349,9 @@ int main(int argc, char * argv[])
     auto armors = yolo.detect(img);
     auto targets = tracker.track(armors, t);
     if (!targets.empty())
-      target_queue.push(targets.front());
+      target_queue.push({targets.front(), t});
     else
-      target_queue.push(std::nullopt);
+      target_queue.push({std::nullopt, t});
 
     if (imshow) {
       if (!targets.empty()) {
@@ -356,12 +372,32 @@ int main(int argc, char * argv[])
       }
 
       tools::draw_text(img, fmt::format("FPS: {:.2f}", fps), {10, 30});
+      // 显示当前开火状态
+      tools::draw_text(img, fmt::format("FIRE: {}", fire_flag.load() ? "ON" : "OFF"), {10, 50});
       cv::resize(img, img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸
       cv::imshow("reprojection", img);
     }
     if (rerun) rec->log("scalar/fps", rerun::Scalars((float)fps));
     auto key = cv::waitKey(1);
+
+    // 每秒输出主循环的平均处理帧率，关闭图像和 Rerun 时也可从终端查看。
+    ++fps_count;
+    auto fps_now = std::chrono::steady_clock::now();
+    double elapsed = std::chrono::duration<double>(fps_now - fps_start).count();
+    if (elapsed >= 1.0) {
+      fmt::print("Processing FPS: {:.1f}\n", fps_count / elapsed);
+      std::fflush(stdout);
+      fps_count = 0;
+      fps_start = fps_now;
+    }
+
     if (key == 'q') break;
+    if (key == 'f' || key == 'F') {
+      // 切换开火标志（线程安全）并打印
+      bool newv = !fire_flag.load();
+      fire_flag.store(newv);
+      fmt::print("fire -> {}\n", newv ? "ON" : "OFF");
+    }
   }
 
   quit = true;

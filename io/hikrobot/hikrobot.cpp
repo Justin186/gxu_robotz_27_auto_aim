@@ -86,10 +86,9 @@ void HikRobot::capture_start()
   set_enum_value("BalanceWhiteAuto", MV_BALANCEWHITE_AUTO_CONTINUOUS);
   set_enum_value("ExposureAuto", MV_EXPOSURE_AUTO_MODE_OFF);
   set_enum_value("GainAuto", MV_GAIN_MODE_OFF);
-  if (need_rotation_) {
-    set_bool_value("ReverseX", true);
-    set_bool_value("ReverseY", true);
-  }
+  // ReverseX/ReverseY 会持久化保存在相机端，必须显式写入 false，避免沿用上一次运行的状态
+  set_bool_value("ReverseX", need_rotation_);
+  set_bool_value("ReverseY", need_rotation_);
   set_float_value("ExposureTime", exposure_us_);
   set_float_value("Gain", gain_);
   MV_CC_SetFrameRate(handle_, 150);

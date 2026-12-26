@@ -10,15 +10,15 @@ message(STATUS "--------------------CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}-------
 # 兵种预设（可选，只是给下面的开关填默认值）
 #
 #   cmake -B build -DROBOT=hero          # 重装
-#   cmake -B build -DROBOT=infantry      # 步兵（轮腿 / 狗洞共用）
+#   cmake -B build -DROBOT=infantry4     # 步兵
 #   cmake -B build -DROBOT=sentry        # 哨兵
 #   cmake -B build -DROBOT=sim           # 仿真
 #   cmake -B build -DROBOT=dev           # 开发机（全开）
 #   cmake -B build                       # 默认组合
 #
-# 命令行显式指定的 -DBUILD_xxx=ON/OFF 优先于预设。
-# 想完全手动控制就用 -DROBOT=custom。
+# 在 cmake/presets/<兵种>.cmake 中修改开关。
 # ============================================================================
+
 # 自动发现 cmake/presets/ 下的所有 *.cmake：
 # 新增一个兵种预设只需往那个目录丢一个文件，这里不用改。
 file(GLOB _preset_names RELATIVE "${CMAKE_SOURCE_DIR}/cmake/presets"
@@ -28,30 +28,37 @@ list(TRANSFORM _preset_names REPLACE "\\.cmake$" "")
 set(ROBOT "custom" CACHE STRING "兵种预设（可选值见 cmake/presets/ 目录）")
 set_property(CACHE ROBOT PROPERTY STRINGS custom ${_preset_names})
 
+# 清理旧构建目录中保存过的预设项和预设记录。
+foreach(setting IN ITEMS
+    BUILD_AUTO_AIM BUILD_AUTO_BUFF BUILD_OMNIPERCEPTION BUILD_NAV
+    BUILD_SIM BUILD_DEBUG BUILD_TESTS BUILD_CALIBRATION
+    GIMBAL_PROTOCOL GIMBAL_HAS_OFFSET SP_ARCH
+    SP_APPLIED_ROBOT SP_APPLIED_PRESET_HASH)
+  unset(${setting} CACHE)
+endforeach()
+
+# custom 使用这组默认值，兵种预设用同名普通变量覆盖。
+set(BUILD_AUTO_AIM       ON)
+set(BUILD_AUTO_BUFF      ON)
+set(BUILD_OMNIPERCEPTION ON)
+set(BUILD_NAV            ON)
+set(BUILD_SIM            OFF)
+set(BUILD_DEBUG          OFF)
+set(BUILD_TESTS          ON)
+set(BUILD_CALIBRATION    ON)
+set(GIMBAL_PROTOCOL      "standard")
+set(GIMBAL_HAS_OFFSET    ON)
+set(SP_ARCH              "x86")
+
 if(NOT ROBOT STREQUAL "custom")
   set(_preset "${CMAKE_SOURCE_DIR}/cmake/presets/${ROBOT}.cmake")
   if(NOT EXISTS "${_preset}")
     message(FATAL_ERROR "未知兵种预设 '${ROBOT}'，可选: custom;${_preset_names}")
   endif()
+
   include("${_preset}")
   message(STATUS "--------------------应用兵种预设: ${ROBOT}--------------------")
 endif()
-
-# ============================================================================
-# 功能开关
-# ============================================================================
-option(BUILD_AUTO_AIM       "自瞄核心"                            ON)
-option(BUILD_AUTO_BUFF      "打符"                                ON)
-option(BUILD_OMNIPERCEPTION "全向感知（哨兵）"                     OFF)
-option(BUILD_NAV            "ROS2 通信（哨兵导航 / ROS2 仿真桥）"    OFF)
-option(BUILD_SIM            "仿真接口（共享内存 / 仿真 IMU）"        OFF)
-option(BUILD_DEBUG          "调试可视化（rerun，需预先安装 SDK）"    OFF)
-option(BUILD_TESTS          "测试程序与调试工具"                    OFF)
-option(BUILD_CALIBRATION    "标定程序"                             ON)
-
-# 相机后端
-option(IO_HIKROBOT   "海康相机"     ON)
-option(IO_MINDVISION "迈德威视相机" ON)
 
 # ---- 开关之间的依赖约束：早报错，别拖到链接阶段 ----
 if(BUILD_AUTO_BUFF AND NOT BUILD_AUTO_AIM)
@@ -62,9 +69,6 @@ if(BUILD_OMNIPERCEPTION AND NOT BUILD_AUTO_AIM)
 endif()
 if(BUILD_NAV AND NOT BUILD_AUTO_AIM)
   message(FATAL_ERROR "BUILD_NAV（哨兵）依赖 BUILD_AUTO_AIM")
-endif()
-if(NOT IO_HIKROBOT AND NOT IO_MINDVISION)
-  message(FATAL_ERROR "至少需要一个相机后端（IO_HIKROBOT / IO_MINDVISION）")
 endif()
 
 # ============================================================================
@@ -81,16 +85,77 @@ find_package(nlohmann_json REQUIRED)
 # 重依赖：按需查找，不用就不找
 # ============================================================================
 
-# ---- OpenVINO：自瞄 / 打符 / 全向感知 的推理都要用 ----
+# ---- 推理后端：自瞄 / 打符 / 全向感知 都要用，由 SP_ARCH 决定 ----
+# 子目录里统一用 ${SP_INFER_LIBS} 链接，不再各自 find_package。
+# 同时定义 SP_INFER_BACKEND_xxx 宏，tasks/auto_aim/infer/backend_factory.cpp
+# 靠它选具体后端实现；新增架构时这里加一个分支 + 那边加一个 #elif 即可。
 if(BUILD_AUTO_AIM OR BUILD_AUTO_BUFF OR BUILD_OMNIPERCEPTION)
-  # 不写死路径：优先 -DOpenVINO_DIR=...，其次探测 Intel 官方压缩包的默认解压位置，
-  # 都没有就交给 find_package 走标准搜索路径（apt 安装的会落在 /usr/lib/cmake/ 下）
-  if(NOT OpenVINO_DIR AND EXISTS "/opt/intel/openvino_2024.6.0/runtime/cmake")
-    set(OpenVINO_DIR "/opt/intel/openvino_2024.6.0/runtime/cmake"
-        CACHE PATH "OpenVINO 的 CMake 配置目录")
+  if(SP_ARCH STREQUAL "x86")
+    # 不写死版本和路径，交给 find_package 走标准搜索：
+    #   - apt 安装的会落在 /usr/lib/cmake/openvino<版本>/
+    #   - Intel 官方压缩包解压后在 /opt/intel/<版本>/runtime/cmake/ 也能被找到
+    # 特殊情况用 -DOpenVINO_DIR=<你的路径> 指定
+    #
+    # 兜底：官方压缩包解压到 /opt/intel/openvino_<版本>/ 时不在默认搜索路径里，
+    # 而 setupvars.sh 又只影响当前 shell（CMake Tools / IDE 里常常没 source）。
+    # 这里直接扫一遍 /opt/intel/，省得每台机器都要配环境变量。
+    if(NOT OpenVINO_DIR AND NOT DEFINED ENV{OpenVINO_DIR})
+      file(GLOB _openvino_candidates "/opt/intel/openvino_*/runtime/cmake")
+      if(_openvino_candidates)
+        list(SORT _openvino_candidates)   # 字符串排序，升序
+        list(REVERSE _openvino_candidates) # 反转后取第一个 = 版本最新的
+        list(GET _openvino_candidates 0 _openvino_cmake)
+        list(APPEND CMAKE_PREFIX_PATH "${_openvino_cmake}")
+        message(STATUS "未找到 OpenVINO_DIR，自动使用 ${_openvino_cmake}")
+      endif()
+    endif()
+
+    find_package(OpenVINO REQUIRED)
+    set(SP_INFER_LIBS openvino::runtime)
+    add_compile_definitions(SP_INFER_BACKEND_OPENVINO)
+    message(STATUS "推理后端: OpenVINO (${OpenVINO_DIR})")
+  elseif(SP_ARCH STREQUAL "jetson")
+    # Jetson 上只有 CUDA + TensorRT，不装 OpenVINO
+    # 这里不用 find_package(CUDAToolkit)：那个模块要 CMake >= 3.17，
+    # JetPack 自带的 cmake 版本不够，直接按路径找头文件与 cudart 更稳。
+    find_path(SP_CUDA_INCLUDE_DIR cuda_runtime_api.h
+      HINTS /usr/local/cuda/include /usr/include /usr/include/aarch64-linux-gnu)
+    find_library(SP_CUDART_LIBRARY cudart
+      HINTS /usr/local/cuda/lib64 /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu)
+    find_path(SP_TENSORRT_INCLUDE_DIR NvInfer.h
+      HINTS /usr/include /usr/local/include /usr/include/aarch64-linux-gnu
+            /opt/nvidia/tensorrt/include)
+    find_library(SP_TENSORRT_LIBRARY nvinfer
+      HINTS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu /opt/nvidia/tensorrt/lib)
+    find_library(SP_TENSORRT_PARSER nvonnxparser
+      HINTS /usr/lib /usr/local/lib /usr/lib/aarch64-linux-gnu /opt/nvidia/tensorrt/lib)
+    if(NOT SP_CUDA_INCLUDE_DIR OR NOT SP_CUDART_LIBRARY)
+      message(FATAL_ERROR
+        "SP_ARCH=jetson 需要 CUDA runtime，但没找到 cuda_runtime_api.h / cudart。\n"
+        "  头文件: ${SP_CUDA_INCLUDE_DIR}\n"
+        "  cudart: ${SP_CUDART_LIBRARY}\n"
+        "JetPack 一般自带在 /usr/local/cuda；自定义安装用 "
+        "-DSP_CUDA_INCLUDE_DIR=... -DSP_CUDART_LIBRARY=... 指定。")
+    endif()
+    if(NOT SP_TENSORRT_INCLUDE_DIR OR NOT SP_TENSORRT_LIBRARY OR NOT SP_TENSORRT_PARSER)
+      message(FATAL_ERROR
+        "SP_ARCH=jetson 需要 TensorRT，但没找到 NvInfer.h / nvinfer / nvonnxparser。\n"
+        "  头文件: ${SP_TENSORRT_INCLUDE_DIR}\n"
+        "  nvinfer: ${SP_TENSORRT_LIBRARY}\n"
+        "  nvonnxparser: ${SP_TENSORRT_PARSER}\n"
+        "如果是自编译的 TensorRT，用 -DSP_TENSORRT_INCLUDE_DIR=... 指定；"
+        "库路径一般是 /usr/lib/aarch64-linux-gnu。")
+    endif()
+    add_compile_definitions(SP_INFER_BACKEND_TENSORRT)
+    set(SP_INFER_LIBS ${SP_TENSORRT_LIBRARY} ${SP_TENSORRT_PARSER} ${SP_CUDART_LIBRARY})
+    include_directories(${SP_CUDA_INCLUDE_DIR} ${SP_TENSORRT_INCLUDE_DIR})
+    message(STATUS "推理后端: TensorRT (${SP_TENSORRT_LIBRARY})")
+  elseif(SP_ARCH STREQUAL "arm")
+    message(FATAL_ERROR
+      "SP_ARCH=arm 的推理后端还没实现：目前只有 x86（OpenVINO）和 jetson（TensorRT）。")
+  else()
+    message(FATAL_ERROR "未知的 SP_ARCH='${SP_ARCH}'，可选: x86 / jetson / arm")
   endif()
-  find_package(OpenVINO REQUIRED)
-  message(STATUS "OpenVINO: ${OpenVINO_DIR}")
 endif()
 
 # ---- Ceres：只有打符的弹道求解用 ----
@@ -116,6 +181,25 @@ if(BUILD_NAV)
   find_package(rosidl_typesupport_cpp REQUIRED)
   set(rm_interfaces_DIR ${CMAKE_SOURCE_DIR}/rm_interfaces/share/rm_interfaces/cmake)
   find_package(rm_interfaces REQUIRED)
+
+  # ---- gxu_msgs：本仓库的 ROS2 消息源码包（2027 赛季决策/桥接/导航穿越链路）----
+  # 与导航侧 (git-alphabet/gxu_msgs) 完全一致，ROS2 类型才能匹配。
+  set(_local_gxu_msgs_dir
+      "${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs/share/gxu_msgs/cmake")
+  if(EXISTS "${_local_gxu_msgs_dir}/gxu_msgsConfig.cmake")
+    set(gxu_msgs_DIR "${_local_gxu_msgs_dir}" CACHE PATH "本仓库 gxu_msgs 的 CMake 配置目录" FORCE)
+  else()
+    unset(gxu_msgs_DIR CACHE)
+  endif()
+  list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs")
+  find_package(gxu_msgs QUIET)
+  if(NOT gxu_msgs_FOUND)
+    message(FATAL_ERROR
+      "找不到 gxu_msgs。它是本仓库的源码包，请先构建：\n"
+      "  colcon build --packages-select gxu_msgs --base-paths gxu_msgs \\\n"
+      "               --install-base gxu_msgs_install --build-base gxu_msgs_build")
+  endif()
+
   message(STATUS "ROS2: 已启用导航通信相关代码")
 endif()
 
@@ -128,6 +212,9 @@ include_directories(${PROJECT_SOURCE_DIR})
 # ============================================================================
 add_subdirectory(tools)
 add_subdirectory(io)
+
+add_executable(navigation_sender tools/navigation_sender.cpp)
+target_link_libraries(navigation_sender PRIVATE navigation_protocol)
 
 if(BUILD_AUTO_AIM)
   add_subdirectory(tasks/auto_aim)
@@ -143,7 +230,7 @@ endif()
 # 可执行文件
 # ============================================================================
 
-# ---- 自瞄主程序（重装 / 步兵 / 哨兵 / 无人机）----
+# ---- 自瞄主程序（重装 / 步兵 / 哨兵）----
 if(BUILD_AUTO_AIM)
   add_executable(standard src/standard.cpp)
   target_link_libraries(standard ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
@@ -151,8 +238,6 @@ if(BUILD_AUTO_AIM)
   add_executable(auto_aim_mpc src/auto_aim_mpc.cpp)
   target_link_libraries(auto_aim_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 
-  add_executable(uav_debug src/uav_debug.cpp)
-  target_link_libraries(uav_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
 endif()
 
 # ---- 需要同时用到 自瞄 + 打符 的程序 ----
@@ -163,23 +248,27 @@ if(BUILD_AUTO_AIM AND BUILD_AUTO_BUFF)
   add_executable(standard_mpc src/standard_mpc.cpp)
   target_link_libraries(standard_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io)
 
-  add_executable(uav src/uav.cpp)
-  target_link_libraries(uav ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io)
 endif()
 
 # ---- 打符 ----
 if(BUILD_AUTO_BUFF)
   add_executable(auto_buff_debug src/auto_buff_debug.cpp)
-  target_link_libraries(auto_buff_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io ${CERES_LIBRARIES})
+  target_link_libraries(auto_buff_debug ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io ${CERES_LIBRARIES})
 
   add_executable(auto_buff_debug_mpc src/auto_buff_debug_mpc.cpp)
-  target_link_libraries(auto_buff_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io ${CERES_LIBRARIES})
+  target_link_libraries(auto_buff_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io ${CERES_LIBRARIES})
 endif()
 
 # ---- 仿真 ----
 if(BUILD_SIM)
   add_executable(auto_aim_sim_shm src/auto_aim_sim_shm.cpp)
   target_link_libraries(auto_aim_sim_shm ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+
+  # 标定采图（仿真版）：图像与云台姿态都来自共享内存，真机版是 capture_gimbal。
+  # 挂在 BUILD_SIM 而不是 BUILD_CALIBRATION —— sim 预设默认关标定程序，
+  # 但这个工具本来就是仿真调试用的。
+  add_executable(capture_gimbal_sim calibration/capture_gimbal_sim.cpp)
+  target_link_libraries(capture_gimbal_sim ${OpenCV_LIBS} fmt::fmt tools io)
 
   if(BUILD_NAV)
     add_executable(auto_aim_sim src/auto_aim_sim.cpp)
@@ -189,14 +278,19 @@ endif()
 
 # ---- 哨兵 ----
 if(BUILD_NAV AND BUILD_OMNIPERCEPTION)
+  # 27 赛季主程序。原来的 sentry_bp / sentry_debug / sentry_multithread
+  # 是同济遗留、从未启用，已删除；调试图等主程序上机跑通后再按实际需要加。
   add_executable(sentry src/sentry.cpp)
-  add_executable(sentry_bp src/sentry_bp.cpp)
-  add_executable(sentry_debug src/sentry_debug.cpp)
-  add_executable(sentry_multithread src/sentry_multithread.cpp)
+  target_link_libraries(sentry ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim omniperception tools io)
 
-  foreach(tgt sentry sentry_bp sentry_debug sentry_multithread)
-    target_link_libraries(${tgt} ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim omniperception tools io)
-  endforeach()
+  # 无侧向感知版哨兵：与 sentry 同一条编译条件（同一批配置下一起编出来），
+  # 但代码里不接左/右 USB 相机，所以不链接 omniperception。
+  add_executable(sentry_no_omni src/sentry_no_omni.cpp)
+  target_link_libraries(sentry_no_omni ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io)
+  if(BUILD_DEBUG)
+    target_link_libraries(sentry_no_omni rerun_sdk)
+    target_compile_definitions(sentry_no_omni PRIVATE USE_RERUN)
+  endif()
 endif()
 
 # ---- 调试可视化（rerun）----
@@ -207,6 +301,12 @@ if(BUILD_DEBUG)
 
     add_executable(auto_aim_debug_offline src/auto_aim_debug_offline.cpp)
     target_link_libraries(auto_aim_debug_offline ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
+
+    # 哨兵临时调试程序：导航帧全发 0，只测云台跟随 + 自瞄（send_nav 仅哨兵协议有）
+    if(GIMBAL_PROTOCOL STREQUAL "sentry")
+      add_executable(auto_sentry_debug_mpc src/auto_sentry_debug_mpc.cpp)
+      target_link_libraries(auto_sentry_debug_mpc ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim tools io rerun_sdk)
+    endif()
   endif()
 endif()
 
@@ -232,11 +332,10 @@ if(BUILD_CALIBRATION)
   target_link_libraries(split_video ${OpenCV_LIBS} fmt::fmt tools)
   target_link_libraries(ypr_to_rotation_matrix ${OpenCV_LIBS} fmt::fmt tools)
 
-  # capture_gimbal 用到了共享内存 IPC，所以跟着 BUILD_SIM 走
-  if(BUILD_SIM)
-    add_executable(capture_gimbal calibration/capture_gimbal.cpp)
-    target_link_libraries(capture_gimbal ${OpenCV_LIBS} fmt::fmt tools io)
-  endif()
+  # capture_gimbal 用真相机 + 真云台（configs/calibration.yaml）。
+  # 仿真版是另一个文件 calibration/capture_gimbal_sim.cpp，挂在 BUILD_SIM 下。
+  add_executable(capture_gimbal calibration/capture_gimbal.cpp)
+  target_link_libraries(capture_gimbal ${OpenCV_LIBS} fmt::fmt tools io)
 endif()
 
 # ============================================================================
@@ -245,17 +344,23 @@ endif()
 if(BUILD_TESTS)
   # ---- 只需要 tools + io ----
   foreach(tgt camera_test cboard_test fire_test gimbal_response_test
-              multi_usbcamera_test usbcamera_test dm_test)
+              multi_usbcamera_test usbcamera_test)
     add_executable(${tgt} tests/${tgt}.cpp)
     target_link_libraries(${tgt} ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io)
   endforeach()
+
+  # ---- 云台 + 底盘通信联调：导航通道只有哨兵协议才有 ----
+  if(GIMBAL_PROTOCOL STREQUAL "sentry")
+    add_executable(communication_test tests/communication_test.cpp)
+    target_link_libraries(communication_test ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io)
+  endif()
 
   # ---- 需要 auto_aim ----
   if(BUILD_AUTO_AIM)
     foreach(tgt auto_aim_test camera_detect_test camera_detect_distance_test
                 camera_thread_test detector_video_test usbcamera_detect_test
                 handeye_test minimum_vision_system gimbal_test
-                xrobot_imu_test planner_test planner_test_offline)
+                planner_test planner_test_offline)
       add_executable(${tgt} tests/${tgt}.cpp)
       target_link_libraries(${tgt} ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io auto_aim)
     endforeach()
@@ -275,12 +380,30 @@ if(BUILD_TESTS)
   # ---- 需要 auto_buff ----
   if(BUILD_AUTO_BUFF)
     add_executable(auto_buff_test tests/auto_buff_test.cpp)
-    target_link_libraries(auto_buff_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_buff tools io)
+    target_link_libraries(auto_buff_test ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim auto_buff tools io)
+  endif()
+
+  # ---- 主相机 + 左右 USB 多线程推理联调（需要 auto_aim + omniperception）----
+  if(BUILD_AUTO_AIM AND BUILD_OMNIPERCEPTION)
+    add_executable(multithread_perception_test tests/multithread_perception_test.cpp)
+    target_link_libraries(multithread_perception_test
+      ${OpenCV_LIBS} fmt::fmt yaml-cpp tools io auto_aim omniperception)
+    if(BUILD_DEBUG)
+      target_link_libraries(multithread_perception_test rerun_sdk)
+      target_compile_definitions(multithread_perception_test PRIVATE USE_RERUN)
+    endif()
+  endif()
+
+  # ---- 哨兵主程序的调试版：逻辑同 src/sentry.cpp ----
+  if(BUILD_NAV AND BUILD_OMNIPERCEPTION)
+    add_executable(sentry_debug tests/sentry_debug.cpp)
+    target_link_libraries(sentry_debug
+      ${OpenCV_LIBS} fmt::fmt yaml-cpp auto_aim omniperception tools io)
   endif()
 
   # ---- 需要 ROS2 ----
   if(BUILD_NAV)
-    foreach(tgt publish_test subscribe_test topic_loop_test)
+    foreach(tgt subscribe_test topic_loop_test)
       add_executable(${tgt} tests/${tgt}.cpp)
       target_link_libraries(${tgt} ${OpenCV_LIBS} fmt::fmt tools io)
     endforeach()
@@ -291,18 +414,19 @@ endif()
 # ROS2 程序需要能找到 rm_interfaces 的动态库（dlopen 加载 typesupport 时）
 # ============================================================================
 if(BUILD_NAV)
-  function(sp_link_rm_interfaces_rpath tgt)
+  function(sp_link_ros2_rpath tgt)
     if(TARGET ${tgt})
       target_link_options(${tgt} PRIVATE "-Wl,-rpath,${CMAKE_SOURCE_DIR}/rm_interfaces/lib")
-      target_link_options(${tgt} PRIVATE "-Wl,--disable-new-dtags")
+      target_link_options(${tgt} PRIVATE "-Wl,-rpath,${CMAKE_SOURCE_DIR}/gxu_msgs_install/gxu_msgs/lib")
+      # target_link_options(${tgt} PRIVATE "-Wl,--disable-new-dtags")
     endif()
   endfunction()
 
-  foreach(tgt publish_test subscribe_test topic_loop_test
-              sentry sentry_bp sentry_debug sentry_multithread
+  foreach(tgt subscribe_test topic_loop_test
+              sentry sentry_no_omni
               standard standard_mpc mt_auto_aim_debug
               auto_aim_sim auto_aim_sim_shm)
-    sp_link_rm_interfaces_rpath(${tgt})
+    sp_link_ros2_rpath(${tgt})
   endforeach()
 endif()
 
@@ -311,6 +435,7 @@ endif()
 # ============================================================================
 message(STATUS "")
 message(STATUS "==================== 构建配置 ====================")
+message(STATUS "  架构 SP_ARCH                 : ${SP_ARCH}")
 message(STATUS "  自瞄 BUILD_AUTO_AIM          : ${BUILD_AUTO_AIM}")
 message(STATUS "  打符 BUILD_AUTO_BUFF         : ${BUILD_AUTO_BUFF}")
 message(STATUS "  全向感知 BUILD_OMNIPERCEPTION: ${BUILD_OMNIPERCEPTION}")
@@ -319,6 +444,5 @@ message(STATUS "  仿真 BUILD_SIM               : ${BUILD_SIM}")
 message(STATUS "  调试 BUILD_DEBUG             : ${BUILD_DEBUG}")
 message(STATUS "  测试 BUILD_TESTS             : ${BUILD_TESTS}")
 message(STATUS "  标定 BUILD_CALIBRATION       : ${BUILD_CALIBRATION}")
-message(STATUS "  相机 IO_HIKROBOT/IO_MINDVISION: ${IO_HIKROBOT}/${IO_MINDVISION}")
 message(STATUS "=================================================")
 message(STATUS "")

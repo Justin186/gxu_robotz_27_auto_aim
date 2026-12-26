@@ -57,8 +57,11 @@ private:
   double max_armor_angle_;
   double low_speed_delay_time_, high_speed_delay_time_, decision_speed_;
   double defult_bullet_speed_;
+  double air_resist_coeff_ = 0.0;
+  int shoot_offset_steps_;
 
   Eigen::Matrix3d R_gimbal2imubody_;
+  Eigen::Vector3d muzzle_offset_ = Eigen::Vector3d::Zero();
   TinySolver * yaw_solver_;
   TinySolver * pitch_solver_;
 
@@ -71,8 +74,19 @@ private:
   void setup_yaw_solver(const std::string & config_path);
   void setup_pitch_solver(const std::string & config_path);
 
+  struct BallisticSolution
+  {
+    double yaw;
+    double pitch;
+    double fly_time;
+  };
+  std::optional<BallisticSolution> solve_ballistics(
+    const Eigen::Vector3d & target, double bullet_speed) const;
+
   Eigen::Matrix<double, 2, 1> aim(
     const Target & target, double bullet_speed, int & id_state, bool publish_debug = false);
+  Eigen::Matrix<double, 2, 1> aim_xyz(const Eigen::Vector3d & xyz, double bullet_speed) const;
+  Eigen::Matrix<double, 2, 1> smooth_aim(const Target & target, double bullet_speed) const;
   Trajectory get_trajectory(Target target, double yaw0, double bullet_speed);
 };
 

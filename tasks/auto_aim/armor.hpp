@@ -91,7 +91,7 @@ struct Armor
 
   ArmorType type;
   ArmorName name;
-  ArmorPriority priority;
+  ArmorPriority priority = ArmorPriority::fifth;
   int class_id;
   cv::Rect box;
   cv::Mat pattern;
@@ -105,6 +105,7 @@ struct Armor
   Eigen::Vector3d ypd_in_world;   // 球坐标系
 
   double yaw_raw;  // rad
+  std::vector<double> yaw_candidates;  // optimize_yaw 找到的局部最优 yaw（按重投影误差升序）
 
   Armor(const Lightbar & left, const Lightbar & right);
   Armor(
