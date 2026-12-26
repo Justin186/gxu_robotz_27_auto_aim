@@ -1,5 +1,6 @@
 #include "planner.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -24,6 +25,8 @@ Planner::Planner(const std::string & config_path)
   low_speed_delay_time_ = tools::read<double>(yaml, "low_speed_delay_time");
   defult_bullet_speed_ = tools::read<double>(yaml, "defult_bullet_speed", 22);
   air_resist_coeff_ = tools::read<double>(yaml, "air_resist_coeff", 0.0);
+  shoot_offset_steps_ = tools::read<int>(yaml, "shoot_offset", 10);
+  shoot_offset_steps_ = std::max(0, std::min(HORIZON - HALF_HORIZON - 1, shoot_offset_steps_));
 
   auto R_gimbal2imubody_data = tools::read<std::vector<double>>(yaml, "R_gimbal2imubody");
   R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
@@ -90,10 +93,10 @@ Plan Planner::plan(
   Target target, double bullet_speed, double current_yaw, double current_pitch, double yaw_offset,
   double pitch_offset)
 {
-  // 0. Check bullet speed
-  // if (bullet_speed < 10 || bullet_speed > 25) {
-  bullet_speed = defult_bullet_speed_;
-  // }
+  // 电控反馈的弹速有效时优先使用，否则退回配置默认值
+  if (!(bullet_speed > 5.0 && bullet_speed < 60.0)) {
+    bullet_speed = defult_bullet_speed_;
+  }
 
   // 1. Predict fly_time
   Eigen::Vector3d xyz = Eigen::Vector3d::Zero();
@@ -109,7 +112,7 @@ Plan Planner::plan(
   if (!flight) return {false};
   target.predict(flight->fly_time);
 
-  auto shoot_offset_ = 10;
+  const int shoot_offset_ = shoot_offset_steps_;
 
   // 2. Get trajectory
   double yaw0;
@@ -176,7 +179,7 @@ Plan Planner::plan(
       traj(0, HALF_HORIZON + shoot_offset_) - yaw_solver_->work->x(0, HALF_HORIZON + shoot_offset_),
       traj(2, HALF_HORIZON + shoot_offset_) -
         pitch_solver_->work->x(0, HALF_HORIZON + shoot_offset_)) < fire_thresh_ &&
-    // std::hypot(real_yaw_error, real_pitch_error) < fire_thresh_ &&
+    real_yaw_error < fire_thresh_ &&
     delta_angle < max_armor_angle_;
 
   return plan;

@@ -58,6 +58,7 @@ private:
   double low_speed_delay_time_, high_speed_delay_time_, decision_speed_;
   double defult_bullet_speed_;
   double air_resist_coeff_ = 0.0;
+  int shoot_offset_steps_;
 
   Eigen::Matrix3d R_gimbal2imubody_;
   Eigen::Vector3d muzzle_offset_ = Eigen::Vector3d::Zero();
