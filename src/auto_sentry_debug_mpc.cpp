@@ -131,15 +131,6 @@ int main(int argc, char * argv[])
         }
       }
 
-      // 只打印帧 A（下发）与帧 C（回传）的 yaw/pitch，两行原位刷新（~8Hz）
-      // 帧 A 取 planner 解算后实际传给 gimbal.send() 的角度
-      if (print_counter++ % print_interval == 0) {
-        fmt::print(
-          "\033[A\033[A\r\033[K[帧A] yaw={:+.3f} pitch={:+.3f}\n"
-          "\033[K[帧C] yaw={:+.3f} pitch={:+.3f}\n",
-          plan.v_yaw, plan.v_pitch, gs.yaw, gs.pitch);
-        std::fflush(stdout);
-      }
       Eigen::Matrix3d R_imubody2world = q_gimbal.toRotationMatrix();
       
       Eigen::Matrix3d R_gimbal2world = R_imubody2world * R_gimbal2imubody;

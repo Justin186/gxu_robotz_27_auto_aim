@@ -322,6 +322,7 @@ if(BUILD_CALIBRATION)
   add_executable(calibrate_robotworld_handeye calibration/calibrate_robotworld_handeye.cpp)
   add_executable(split_video calibration/split_video.cpp)
   add_executable(ypr_to_rotation_matrix calibration/ypr_to_rotation_matrix.cpp)
+  add_executable(calc_gimbal2imubody calibration/calc_gimbal2imubody.cpp)
 
   target_link_libraries(capture ${OpenCV_LIBS} fmt::fmt tools io)
   target_link_libraries(calibrate_camera ${OpenCV_LIBS} fmt::fmt yaml-cpp tools)
@@ -331,6 +332,7 @@ if(BUILD_CALIBRATION)
   target_link_libraries(calibrate_robotworld_handeye ${OpenCV_LIBS} fmt::fmt yaml-cpp tools)
   target_link_libraries(split_video ${OpenCV_LIBS} fmt::fmt tools)
   target_link_libraries(ypr_to_rotation_matrix ${OpenCV_LIBS} fmt::fmt tools)
+  target_link_libraries(calc_gimbal2imubody fmt::fmt)
 
   # capture_gimbal 用真相机 + 真云台（configs/calibration.yaml）。
   # 仿真版是另一个文件 calibration/capture_gimbal_sim.cpp，挂在 BUILD_SIM 下。
