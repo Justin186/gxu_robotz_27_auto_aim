@@ -249,16 +249,18 @@ void Target::update_ypda(const Armor & armor, int id)
   Eigen::MatrixXd H = h_jacobian(ekf_.x, id);
   // Eigen::VectorXd R_dig{{4e-3, 4e-3, 1, 9e-2}};
   auto center_yaw = std::atan2(armor.xyz_in_world[1], armor.xyz_in_world[0]); // 计算车身朝向
-  auto delta_angle = tools::limit_rad(armor.ypr_in_world[0] - center_yaw); // 装甲板朝向与车身朝向的夹角
+  // 用模型预测的装甲板朝向估计视角，避免用带噪声的观测 ypr 决定自身权重
+  const double predicted_armor_yaw =
+    tools::limit_rad(ekf_.x[6] + id * 2 * CV_PI / armor_num_);
+  auto delta_angle = tools::limit_rad(predicted_armor_yaw - center_yaw);
   // 算出观测噪声协方差矩阵R的对角线元素
   Eigen::VectorXd R_dig{
       {4e-3,  // 固定yaw噪声
       4e-2,  // 固定pitch噪声
       log(std::abs(delta_angle) + 1) + 1,  // 自适应距离噪声：当装甲板不在正对时（delta_angle大），距离估计不准，增大噪声
-      log(std::abs(armor.ypd_in_world[2]) + 1) / 200 + 9e-2 +
-      1.0 * std::exp(-delta_angle * delta_angle / (0.15 * 0.15))}};
-  // 装甲板朝向噪声：距离越远越不准；且装甲板正对相机（delta_angle≈0）时
-  // 平面 PnP 的 yaw 几乎不可观、误差大，需要把这一维观测权重降到接近 0
+      0.25 + 1.0 * std::exp(-delta_angle * delta_angle / (0.25 * 0.25))}};
+  // 装甲板朝向噪声：平面 PnP/optimize_yaw 在正对相机附近存在镜像歧义，yaw 噪声很大，
+  // 给较大基础噪声并在正对时进一步加大权重衰减
 
   // 观测噪声协方差矩阵R
   Eigen::MatrixXd R = R_dig.asDiagonal();
@@ -289,6 +291,12 @@ void Target::update_ypda(const Armor & armor, int id)
   // 这里用的是更新前的预测残差，超过阈值就直接丢弃这一帧。
   Eigen::VectorXd z_pred = h(ekf_.x);
   Eigen::VectorXd innovation = z_subtract(z, z_pred);
+  // 单维鲁棒门限：yaw 残差异常大（镜像歧义/误匹配）时只忽略 yaw 维度，
+  // 保留位置与距离观测，避免把 theta/w 拉偏造成规划毛刺
+  if (std::abs(innovation[3]) > 0.12) {
+    R_dig[3] = 1e6;
+    R = R_dig.asDiagonal();
+  }
   Eigen::MatrixXd S = H * ekf_.P * H.transpose() + R;
   double nis_pred = innovation.transpose() * S.inverse() * innovation;
   constexpr double nis_gate_threshold = 16.0;
