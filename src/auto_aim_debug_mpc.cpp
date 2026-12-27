@@ -71,6 +71,9 @@ int main(int argc, char * argv[])
 
   auto fire_duty_window = tools::read<size_t>(yaml, "fire_duty_window", 500);
 
+  // 与 io::Gimbal 的读取口径保持一致：电控 pitch 方向反了时 yaml 配 -1
+  auto pitch_sign = tools::read<int>(yaml, "pitch_sign", 1) < 0 ? -1.0 : 1.0;
+
   struct TargetSnapshot {
     std::optional<auto_aim::Target> target;
     std::chrono::steady_clock::time_point t;
@@ -194,7 +197,7 @@ int main(int argc, char * argv[])
         rec->log("pitch/plan_pitch", rerun::Scalars(plan.pitch));
         rec->log("pitch/plan_pitch_offset", rerun::Scalars(plan.v_pitch));
         rec->log("pitch/target_pitch", rerun::Scalars(plan.target_pitch));
-        rec->log("pitch/gimbal_pitch", rerun::Scalars(ypr[1]));
+        rec->log("pitch/gimbal_pitch", rerun::Scalars(-ypr[1] * pitch_sign));
         rec->log("pitch/plan_pitch_vel", rerun::Scalars(plan.pitch_vel));
         rec->log("pitch/plan_pitch_acc", rerun::Scalars(plan.pitch_acc));
 
