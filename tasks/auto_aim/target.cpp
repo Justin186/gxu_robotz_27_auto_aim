@@ -111,7 +111,25 @@ void Target::predict(double dt) // 感觉这两个重载函数完全可以写在
     v1 = 1;   // 前哨站加速度方差
     v2 = 0.1;  // 前哨站角加速度方差
   } else {
-    v1 = 25;  // 加速度方差
+    // 自适应平移过程噪声：静止（速度持续很小）时降低 v1 抑制 PnP 噪声引起的中心晃动，
+    // 检测到平移运动后恢复高过程噪声，避免拖慢运动目标响应
+    const double speed = std::hypot(ekf_.x[1], ekf_.x[3]);
+    if (!translation_static_) {
+      static_translation_time_ = (speed < 0.07) ? static_translation_time_ + dt : 0.0;
+      if (static_translation_time_ > 0.30) {
+        translation_static_ = true;
+        static_translation_time_ = 0.0;
+        moving_translation_time_ = 0.0;
+      }
+    } else {
+      moving_translation_time_ = (speed > 0.18) ? moving_translation_time_ + dt : 0.0;
+      if (moving_translation_time_ > 0.05) {
+        translation_static_ = false;
+        moving_translation_time_ = 0.0;
+        static_translation_time_ = 0.0;
+      }
+    }
+    v1 = translation_static_ ? 0.2 : 25;  // 加速度方差
     v2 = 50;  // 角加速度方差
   }
   // 根据上面提到的分段白噪声模型，下面这些系数不再是以前我们认为的经验值，而是通过实实在在的数学推导得出的
