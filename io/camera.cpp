@@ -25,9 +25,9 @@ Camera::Camera(const std::string & config_path)
   }
 }
 
-void Camera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
+bool Camera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
-  camera_->read(img, timestamp);
+  return camera_->read(img, timestamp);
 }
 
 }  // namespace io

@@ -19,7 +19,8 @@ public:
     const std::string & side = "");
   ~USBCamera();
   cv::Mat read();
-  void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
+  // 返回 false 表示已收到退出请求且无法再提供图像
+  bool read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
   bool try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
   uint64_t capture_count() const { return capture_count_; }
   // 采集线程维护的最新帧，供图传直接读取（与推理解耦，保证实时）
@@ -44,7 +45,8 @@ private:
   int open_count_;
   double image_width_, image_height_;
   int usb_gamma_, usb_gain_;
-  bool quit_, ok_;
+  // 跨线程读写，必须用原子量，否则编译器可能把循环里的检查提到循环外，导致永远不退出
+  std::atomic<bool> quit_{false}, ok_{false};
   std::atomic<uint64_t> capture_count_{0};
   std::thread capture_thread_;
   std::thread daemon_thread_;

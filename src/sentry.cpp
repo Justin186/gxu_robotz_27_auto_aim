@@ -317,7 +317,8 @@ int main(int argc, char * argv[])
   std::chrono::steady_clock::time_point t;
 
   while (!exiter.exit()) {
-    camera.read(img, t);
+    // 相机掉线时 read 会持续阻塞，收到退出请求后返回 false，立即结束主循环
+    if (!camera.read(img, t)) break;
     auto q = gimbal.q(t);
     if (record) recorder.record(img, q, t);
 

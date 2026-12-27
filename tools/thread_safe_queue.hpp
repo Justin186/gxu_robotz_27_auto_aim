@@ -1,6 +1,7 @@
 #ifndef TOOLS__THREAD_SAFE_QUEUE_HPP
 #define TOOLS__THREAD_SAFE_QUEUE_HPP
 
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <iostream>
@@ -51,6 +52,21 @@ public:
     queue_.pop();
   }
 
+  // 带超时的弹出，超时返回 false。
+  // 用于相机掉线等“可能永久没有数据”的阻塞等待处，保证外部退出请求能被及时响应
+  bool pop(T & value, std::chrono::milliseconds timeout)
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+
+    if (!not_empty_condition_.wait_for(lock, timeout, [this] { return !queue_.empty(); })) {
+      return false;
+    }
+
+    value = queue_.front();
+    queue_.pop();
+    return true;
+  }
+
   T pop()
   {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -69,6 +85,19 @@ public:
     not_empty_condition_.wait(lock, [this] { return !queue_.empty(); });
 
     return queue_.front();
+  }
+
+  // 带超时的读取队首（不出队），超时返回 false
+  bool front(T & value, std::chrono::milliseconds timeout)
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+
+    if (!not_empty_condition_.wait_for(lock, timeout, [this] { return !queue_.empty(); })) {
+      return false;
+    }
+
+    value = queue_.front();
+    return true;
   }
 
   void back(T & value)

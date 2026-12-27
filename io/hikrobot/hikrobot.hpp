@@ -18,7 +18,7 @@ class HikRobot : public CameraBase
 public:
   HikRobot(double exposure_ms, double gain, const std::string & vid_pid, bool need_rotation);
   ~HikRobot() override;
-  void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
+  bool read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
 
 private:
   struct CameraData
@@ -33,12 +33,13 @@ private:
   bool need_rotation_;
 
   std::thread daemon_thread_;
-  std::atomic<bool> daemon_quit_;
+  std::atomic<bool> daemon_quit_{false};
 
-  void * handle_;
+  void * handle_ = nullptr;
   std::thread capture_thread_;
-  std::atomic<bool> capturing_;
-  std::atomic<bool> capture_quit_;
+  // 默认值必须显式给出：atomic 的默认构造不会清零，守护线程会读到未定义值
+  std::atomic<bool> capturing_{false};
+  std::atomic<bool> capture_quit_{false};
   tools::ThreadSafeQueue<CameraData, true> queue_;
 
   int vid_, pid_;

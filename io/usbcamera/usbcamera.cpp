@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 
+#include "tools/exiter.hpp"
 #include "tools/logger.hpp"
 #include "tools/yaml.hpp"
 
@@ -11,7 +12,7 @@ namespace io
 {
 USBCamera::USBCamera(
   const std::string & open_name, const std::string & config_path, const std::string & side)
-: open_name_(open_name), side_(side), quit_(false), ok_(false), queue_(1), open_count_(0)
+: open_name_(open_name), side_(side), queue_(1), open_count_(0)
 {
   auto yaml = tools::load(config_path);
 
@@ -33,7 +34,7 @@ USBCamera::USBCamera(
   // 守护线程
   daemon_thread_ = std::thread{[this] {
     // tools::logger()->info("daemon thread start");
-    while (!quit_) {
+    while (!quit_ && !tools::exit_requested()) {
       std::this_thread::sleep_for(100ms);
 
       if (ok_) continue;
@@ -61,6 +62,8 @@ USBCamera::USBCamera(
         std::lock_guard<std::mutex> lock(cap_mutex_);
         close();
       }
+      // 析构可能正好发生在下面，此时不要再重连
+      if (quit_ || tools::exit_requested()) break;
       try_open();
     }
     // tools::logger()->info("daemon thread exit");
@@ -76,6 +79,12 @@ USBCamera::~USBCamera()
   }
   if (daemon_thread_.joinable()) daemon_thread_.join();
   if (capture_thread_.joinable()) capture_thread_.join();
+  // 守护线程可能在析构过程中刚完成一次重连（先 close 再 try_open），
+  // 这里必须再释放一次，否则设备会被残留句柄占住，下次启动打不开
+  {
+    std::lock_guard<std::mutex> lock(cap_mutex_);
+    close();
+  }
   tools::logger()->info("USBCamera destructed.");
 }
 
@@ -90,13 +99,17 @@ cv::Mat USBCamera::read()
   return img_;
 }
 
-void USBCamera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
+bool USBCamera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
   CameraData data;
-  queue_.pop(data);
+  // 带超时等待，保证相机掉线时 Ctrl+C 仍能退出
+  while (!queue_.pop(data, 100ms)) {
+    if (tools::exit_requested() || quit_) return false;
+  }
 
   img = data.img;
   timestamp = data.timestamp;
+  return true;
 }
 
 bool USBCamera::try_read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
@@ -155,7 +168,7 @@ void USBCamera::open()
     ok_ = true;
     std::this_thread::sleep_for(50ms);
     tools::logger()->info("[{} USB camera] capture thread started ", this->device_name);
-    while (!quit_) {
+    while (!quit_ && !tools::exit_requested()) {
       std::this_thread::sleep_for(1ms);
 
       cv::Mat img;

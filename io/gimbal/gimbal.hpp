@@ -130,6 +130,10 @@ private:
   tools::ThreadSafeQueue<std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point>>
     queue_{1000};
 
+  // 最近一次算出的姿态。电控断连时 q() 会长时间等不到数据，
+  // 退出请求到来时直接返回它，避免主线程卡在这里导致 Ctrl+C 无效
+  Eigen::Quaterniond last_q_{1, 0, 0, 0};
+
   bool read(uint8_t * buffer, size_t size);
   void write_frame(const uint8_t * frame, size_t size);
   void read_thread();

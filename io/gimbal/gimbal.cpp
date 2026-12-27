@@ -1,8 +1,11 @@
 #include "gimbal.hpp"
 
+#include "tools/exiter.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
 #include "tools/yaml.hpp"
+
+using namespace std::chrono_literals;
 
 namespace io
 {
@@ -57,8 +60,23 @@ Gimbal::Gimbal(const std::string & config_path)
 
   thread_ = std::thread(&Gimbal::read_thread, this);
 
-  queue_.pop();
-  tools::logger()->info("[Gimbal] First q received.");
+  // 等待第一帧姿态。电控没上电时这里会一直等，若用无超时的 pop 会卡在构造函数里，
+  // 主循环还没开始，Ctrl+C 也无法退出，所以必须带超时并响应退出请求
+  tools::logger()->info("[Gimbal] 等待电控首帧...");
+  std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point> first;
+  bool got_first = false;
+  while (!got_first) {
+    if (queue_.pop(first, 100ms)) {
+      got_first = true;
+      break;
+    }
+    if (tools::exit_requested()) break;
+  }
+
+  if (got_first)
+    tools::logger()->info("[Gimbal] First q received.");
+  else
+    tools::logger()->warn("[Gimbal] 未收到首帧（退出请求或电控未上电），继续运行");
 }
 
 Gimbal::~Gimbal()
@@ -99,8 +117,21 @@ std::string Gimbal::str(GimbalMode mode) const
 Eigen::Quaterniond Gimbal::q(std::chrono::steady_clock::time_point t)
 {
   while (true) {
-    auto [q_a, t_a] = queue_.pop();
-    auto [q_b, t_b] = queue_.front();
+    // 用带超时的弹出：电控断连时不会永久阻塞，退出请求能被及时响应
+    std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point> a;
+    if (!queue_.pop(a, 20ms)) {
+      if (quit_ || tools::exit_requested()) return last_q_;
+      continue;
+    }
+    auto [q_a, t_a] = a;
+
+    std::tuple<Eigen::Quaterniond, std::chrono::steady_clock::time_point> b;
+    if (!queue_.front(b, 20ms)) {
+      if (quit_ || tools::exit_requested()) return last_q_;
+      continue;
+    }
+    auto [q_b, t_b] = b;
+
     auto t_ab = tools::delta_time(t_a, t_b);
     auto t_ac = tools::delta_time(t_a, t);
     auto k = t_ac / t_ab;
@@ -108,6 +139,7 @@ Eigen::Quaterniond Gimbal::q(std::chrono::steady_clock::time_point t)
     if (t < t_a) return q_c;
     if (!(t_a < t && t <= t_b)) continue;
 
+    last_q_ = q_c;
     return q_c;
   }
 }

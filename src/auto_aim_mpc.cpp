@@ -82,7 +82,8 @@ int main(int argc, char * argv[])
   int frame_count = 0;
 
   while (!exiter.exit()) {
-    camera.read(img, t);
+    // 相机掉线时 read 会持续阻塞，收到退出请求后返回 false，立即结束主循环
+    if (!camera.read(img, t)) break;
     frame_count++;
     auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration<double>(now - last_time).count() >= 1.0) {
