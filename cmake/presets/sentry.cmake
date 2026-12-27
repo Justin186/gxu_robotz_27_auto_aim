@@ -1,4 +1,4 @@
-# 哨兵（42mm）
+# 哨兵（17mm）
 # 编译：自瞄 + 打符 + 全向感知 + rerun 调试 + 测试 + 标定
 #
 #   cmake -B build -DROBOT=sentry

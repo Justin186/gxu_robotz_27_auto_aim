@@ -15,7 +15,7 @@
     {
       "name": "hero",
       "inherits": "base",
-      "displayName": "重装（22mm 大弹丸）",
+      "displayName": "重装（42mm 大弹丸）",
       "cacheVariables": { "ROBOT": "hero" }
     },
     {
@@ -27,13 +27,13 @@
     {
       "name": "infantry4",
       "inherits": "base",
-      "displayName": "步兵4（42mm 小弹丸，x86 / OpenVINO）",
+      "displayName": "步兵4（17mm 小弹丸，x86 / OpenVINO）",
       "cacheVariables": { "ROBOT": "infantry4" }
     },
     {
       "name": "sentry",
       "inherits": "base",
-      "displayName": "哨兵（42mm，含 ROS2 导航通信）",
+      "displayName": "哨兵（17mm，含 ROS2 导航通信）",
       "cacheVariables": { "ROBOT": "sentry" }
     },
     {
