@@ -328,6 +328,12 @@ pitch_sign: 1              # 可选：电控把 pitch 正负搞反了就写 -1�
 [Gimbal] 协议=sentry, crc_byte_order=little, pitch_sign=1, 偏置=带, 导航通道=有
 ```
 
+## 标定
+
+相机内参、相机-云台手眼、`R_gimbal2imubody`（IMU 安装倾斜）及 `yaw_offset/pitch_offset`
+的完整流程、判读标准和坑点见 [docs/calibration.md](docs/calibration.md)，对应
+`calibration/` 下的程序（`BUILD_CALIBRATION` 时编译）。
+
 ## 当前状态
 
 - 哨兵主程序（`src/sentry.cpp`）已按 27 方案重写完成，但**目前只验证了编译，尚未上机**
