@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <filesystem>
+#include <numeric>  // std::accumulate（jetson 配置下没有 OpenVINO 头文件间接带入）
 
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"

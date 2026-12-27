@@ -17,20 +17,19 @@
 #include "tools/math_tools.hpp"
 #include "tools/thread_safe_queue.hpp"
 #include "tools/recorder.hpp"
+#include "tools/yaml.hpp"
 
 
 using namespace std::chrono_literals;
 
 const std::string keys =
   "{help h usage ? |                        | 输出命令行参数说明}"
-  "{rec            | true                  | 是否录制数据}"
-  "{@config-path   | configs/sentry.yaml | 位置参数，yaml配置文件路径 }";
+  "{rec            | true                   | 是否录制数据}"
+  "{@config-path   | configs/infantry3.yaml | 位置参数，yaml配置文件路径 }";
 
 int main(int argc, char * argv[])
 {
   tools::Exiter exiter;
-  tools::Recorder recorder;
-
 
   cv::CommandLineParser cli(argc, argv, keys);
   auto config_path = cli.get<std::string>(0);
@@ -39,6 +38,11 @@ int main(int argc, char * argv[])
     cli.printMessage();
     return 0;
   }
+
+  auto yaml = tools::load(config_path);
+  auto recorder_min_free_memory_ratio =
+    tools::read<double>(yaml, "recorder_min_free_memory_ratio", 0.0);
+  tools::Recorder recorder(30, recorder_min_free_memory_ratio);
 
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);
@@ -78,7 +82,8 @@ int main(int argc, char * argv[])
   int frame_count = 0;
 
   while (!exiter.exit()) {
-    camera.read(img, t);
+    // 相机掉线时 read 会持续阻塞，收到退出请求后返回 false，立即结束主循环
+    if (!camera.read(img, t)) break;
     frame_count++;
     auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration<double>(now - last_time).count() >= 1.0) {
@@ -90,7 +95,7 @@ int main(int argc, char * argv[])
 
     auto q = gimbal.q(t);
 
-    recorder.record(img, q, t);
+    if (record) recorder.record(img, q, t);
 
     solver.set_R_gimbal2world(q);
     auto armors = yolo.detect(img);

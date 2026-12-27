@@ -12,14 +12,16 @@ class CameraBase
 {
 public:
   virtual ~CameraBase() = default;
-  virtual void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) = 0;
+  // 返回 false 表示已收到退出请求且无法再提供图像，调用方应结束主循环
+  virtual bool read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) = 0;
 };
 
 class Camera
 {
 public:
   Camera(const std::string & config_path);
-  void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
+  // 返回 false 表示已收到退出请求且无法再提供图像，调用方应结束主循环
+  bool read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
 
 private:
   std::unique_ptr<CameraBase> camera_;

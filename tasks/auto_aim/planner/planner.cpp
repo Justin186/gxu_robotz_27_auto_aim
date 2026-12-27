@@ -1,5 +1,8 @@
 #include "planner.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "tools/math_tools.hpp"
@@ -21,12 +24,63 @@ Planner::Planner(const std::string & config_path)
   high_speed_delay_time_ = tools::read<double>(yaml, "high_speed_delay_time");
   low_speed_delay_time_ = tools::read<double>(yaml, "low_speed_delay_time");
   defult_bullet_speed_ = tools::read<double>(yaml, "defult_bullet_speed", 22);
+  air_resist_coeff_ = tools::read<double>(yaml, "air_resist_coeff", 0.0);
+  shoot_offset_steps_ = tools::read<int>(yaml, "shoot_offset", 10);
+  shoot_offset_steps_ = std::max(0, std::min(HORIZON - HALF_HORIZON - 1, shoot_offset_steps_));
 
   auto R_gimbal2imubody_data = tools::read<std::vector<double>>(yaml, "R_gimbal2imubody");
   R_gimbal2imubody_ = Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(R_gimbal2imubody_data.data());
 
+  if (yaml["muzzle_offset_m"]) {
+    const auto offset = tools::read<std::vector<double>>(yaml, "muzzle_offset_m");
+    if (offset.size() != 3) {
+      throw std::invalid_argument("muzzle_offset_m must contain three components");
+    }
+    muzzle_offset_ = Eigen::Map<const Eigen::Vector3d>(offset.data());
+    if (!muzzle_offset_.allFinite()) {
+      throw std::invalid_argument("muzzle_offset_m must contain finite values");
+    }
+  }
+
   setup_yaw_solver(config_path);
   setup_pitch_solver(config_path);
+}
+
+std::optional<Planner::BallisticSolution> Planner::solve_ballistics(
+  const Eigen::Vector3d & target, double bullet_speed) const
+{
+  constexpr int max_iterations = 8;
+  constexpr double angle_tolerance = 1e-7;  // radians
+  const bool has_offset = !muzzle_offset_.isZero(0.0);
+  Eigen::Vector3d displacement = target;
+  double previous_yaw = 0.0;
+  double previous_pitch = 0.0;
+  for (int iteration = 0; iteration <= max_iterations; ++iteration) {
+    const double distance = displacement.head<2>().norm();
+    if (!std::isfinite(distance) || distance <= 0.0 || !std::isfinite(bullet_speed) ||
+        bullet_speed <= 0.0) {
+      return std::nullopt;
+    }
+    const tools::Trajectory trajectory(bullet_speed, distance, displacement.z(), air_resist_coeff_);
+    if (trajectory.unsolvable || !std::isfinite(trajectory.fly_time)) return std::nullopt;
+
+    const double yaw = std::atan2(displacement.y(), displacement.x());
+    const double pitch = trajectory.pitch;
+    if (!has_offset ||
+        (iteration > 0 && std::abs(tools::limit_rad(yaw - previous_yaw)) < angle_tolerance &&
+         std::abs(pitch - previous_pitch) < angle_tolerance)) {
+      return BallisticSolution{yaw, pitch, trajectory.fly_time};
+    }
+
+    // The offset is in the frame whose forward axis follows the commanded launch direction.
+    const Eigen::Quaterniond aim_rotation =
+      Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+      Eigen::AngleAxisd(-pitch, Eigen::Vector3d::UnitY());
+    displacement = target - aim_rotation * muzzle_offset_;
+    previous_yaw = yaw;
+    previous_pitch = pitch;
+  }
+  return std::nullopt;
 }
 
 Eigen::Vector4d Planner::debug_xyza() const
@@ -39,13 +93,13 @@ Plan Planner::plan(
   Target target, double bullet_speed, double current_yaw, double current_pitch, double yaw_offset,
   double pitch_offset)
 {
-  // 0. Check bullet speed
-  // if (bullet_speed < 10 || bullet_speed > 25) {
-  bullet_speed = defult_bullet_speed_;
-  // }
+  // 电控反馈的弹速有效时优先使用，否则退回配置默认值
+  if (!(bullet_speed > 5.0 && bullet_speed < 60.0)) {
+    bullet_speed = defult_bullet_speed_;
+  }
 
   // 1. Predict fly_time
-  Eigen::Vector3d xyz;
+  Eigen::Vector3d xyz = Eigen::Vector3d::Zero();
   auto min_dist = 1e10;
   for (auto & xyza : target.armor_xyza_list()) {
     auto dist = xyza.head<2>().norm();
@@ -54,10 +108,11 @@ Plan Planner::plan(
       xyz = xyza.head<3>();
     }
   }
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
-  target.predict(bullet_traj.fly_time);
+  const auto flight = solve_ballistics(xyz, bullet_speed);
+  if (!flight) return {false};
+  target.predict(flight->fly_time);
 
-  auto shoot_offset_ = 1;
+  const int shoot_offset_ = shoot_offset_steps_;
 
   // 2. Get trajectory
   double yaw0;
@@ -124,7 +179,7 @@ Plan Planner::plan(
       traj(0, HALF_HORIZON + shoot_offset_) - yaw_solver_->work->x(0, HALF_HORIZON + shoot_offset_),
       traj(2, HALF_HORIZON + shoot_offset_) -
         pitch_solver_->work->x(0, HALF_HORIZON + shoot_offset_)) < fire_thresh_ &&
-    // std::hypot(real_yaw_error, real_pitch_error) < fire_thresh_ &&
+    real_yaw_error < fire_thresh_ &&
     delta_angle < max_armor_angle_;
 
   return plan;
@@ -194,6 +249,7 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   pitch_solver_->settings->max_iter = 10;
 }
 
+// 把"目标在哪"变成"云台该指向哪个角度"
 Eigen::Matrix<double, 2, 1> Planner::aim(
   const Target & target, double bullet_speed, int & id_state, bool publish_debug)
 {
@@ -220,6 +276,8 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
       yaw = xyza[3];
     }
   }
+  if (best_id < 0) throw std::runtime_error("No aim point");
+
   id_state = best_id; // 反馈更新选择的装甲板ID
 
   // 内部记录仅供同线程的plan()读取；只有实时瞄准处(publish_debug=true)才对外发布，
@@ -230,35 +288,76 @@ Eigen::Matrix<double, 2, 1> Planner::aim(
     debug_xyza_ = last_aim_xyza_;
   }
 
-  auto azim = std::atan2(xyz.y(), xyz.x());
-  auto dist = xyz.head<2>().norm();
-  auto bullet_traj = tools::Trajectory(bullet_speed, dist, xyz.z());
-  if (bullet_traj.unsolvable) throw std::runtime_error("Unsolvable bullet trajectory!");
+  return aim_xyz(xyz, bullet_speed);
+}
 
-  double yaw_world = tools::limit_rad(azim);
-  double pitch_world = -bullet_traj.pitch;
+Eigen::Matrix<double, 2, 1> Planner::aim_xyz(const Eigen::Vector3d & xyz, double bullet_speed) const
+{
+  const auto solution = solve_ballistics(xyz, bullet_speed);
+  if (!solution) throw std::runtime_error("Unsolvable bullet trajectory!");
 
-  Eigen::Vector3d v_world = tools::ypd2xyz({yaw_world, -pitch_world, 1.0});
+  const double yaw_world = tools::limit_rad(solution->yaw);
+  Eigen::Vector3d v_world = tools::ypd2xyz({yaw_world, solution->pitch, 1.0});
   Eigen::Vector3d v_gimbal = R_gimbal2imubody_.transpose() * v_world;
   Eigen::Vector3d ypd_gimbal = tools::xyz2ypd(v_gimbal);
 
   return {ypd_gimbal[0], ypd_gimbal[1]};
 }
 
+// 供参考轨迹使用的连续 aim：在两块装甲板同样接近正对时按夹角差平滑混合，
+// 避免换面在 MPC 的离散时间网格上产生 10ms 级的阶跃量化（yaw 小锯齿）。
+Eigen::Matrix<double, 2, 1> Planner::smooth_aim(const Target & target, double bullet_speed) const
+{
+  const auto armors = target.armor_xyza_list();
+  const auto center_yaw = std::atan2(target.ekf_x()[2], target.ekf_x()[0]);
+
+  int best = -1;
+  int second = -1;
+  double best_delta = 1e10;
+  double second_delta = 1e10;
+  for (size_t i = 0; i < armors.size(); ++i) {
+    const double delta = std::abs(tools::limit_rad(armors[i][3] - center_yaw));
+    if (delta < best_delta) {
+      second_delta = best_delta;
+      second = best;
+      best_delta = delta;
+      best = static_cast<int>(i);
+    } else if (delta < second_delta) {
+      second_delta = delta;
+      second = static_cast<int>(i);
+    }
+  }
+  if (best < 0) throw std::runtime_error("No aim point");
+
+  const auto best_aim = aim_xyz(armors[best].head<3>(), bullet_speed);
+
+  constexpr double BLEND_RANGE = 0.08;  // rad
+  const double diff = second_delta - best_delta;
+  if (second < 0 || diff >= BLEND_RANGE) return best_aim;
+
+  const auto second_aim = aim_xyz(armors[second].head<3>(), bullet_speed);
+  const double w = 0.5 * (1.0 - diff / BLEND_RANGE);
+  // yaw 用角度差混合，避免两块板瞄准角跨过 ±π 时直接线性平均产生尖峰
+  Eigen::Matrix<double, 2, 1> blended;
+  blended[0] =
+    tools::limit_rad(best_aim[0] + w * tools::limit_rad(second_aim[0] - best_aim[0]));
+  blended[1] = (1.0 - w) * best_aim[1] + w * second_aim[1];
+  return blended;
+}
+
 Trajectory Planner::get_trajectory(Target target, double yaw0, double bullet_speed)
 {
   Trajectory traj;
-  int sim_id = tracking_id_; // 取当前真实帧跟踪的装甲板作为预测起点，并允许在预测中自然换面
 
   target.predict(-DT * (HALF_HORIZON + 1));
-  auto yaw_pitch_last = aim(target, bullet_speed, sim_id);
+  auto yaw_pitch_last = smooth_aim(target, bullet_speed);
 
   target.predict(DT);  // [0] = -HALF_HORIZON * DT -> [HHALF_HORIZON] = 0
-  auto yaw_pitch = aim(target, bullet_speed, sim_id);
+  auto yaw_pitch = smooth_aim(target, bullet_speed);
 
   for (int i = 0; i < HORIZON; i++) {
     target.predict(DT);
-    auto yaw_pitch_next = aim(target, bullet_speed, sim_id); // sim_id 可能在未来某帧自动切换换板
+    auto yaw_pitch_next = smooth_aim(target, bullet_speed);
 
     auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
     auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);

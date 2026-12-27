@@ -10,13 +10,14 @@
 
 namespace auto_aim
 {
-YOLO11::YOLO11(const std::string & config_path, bool debug)
+YOLO11::YOLO11(
+  const std::string & config_path, bool debug, const std::string & device, int infer_threads,
+  const std::string & model_path)
 : debug_(debug), detector_(config_path, false)
 {
   auto yaml = YAML::LoadFile(config_path);
 
-  model_path_ = yaml["yolo11_model_path"].as<std::string>();
-  device_ = yaml["device"].as<std::string>();
+  model_path_ = model_path.empty() ? yaml["yolo11_model_path"].as<std::string>() : model_path;
   binary_threshold_ = yaml["threshold"].as<double>();
   min_confidence_ = yaml["min_confidence"].as<double>();
   int x = 0, y = 0, width = 0, height = 0;
@@ -30,27 +31,21 @@ YOLO11::YOLO11(const std::string & config_path, bool debug)
 
   save_path_ = "imgs";
   std::filesystem::create_directory(save_path_);
-  auto model = core_.read_model(model_path_);
-  ov::preprocess::PrePostProcessor ppp(model);
-  auto & input = ppp.input();
 
-  input.tensor()
-    .set_element_type(ov::element::u8)
-    .set_shape({1, 640, 640, 3})
-    .set_layout("NHWC")
-    .set_color_format(ov::preprocess::ColorFormat::BGR);
+  // 推理后端由编译期 SP_ARCH 决定（x86 = OpenVINO，jetson = TensorRT）
+  BackendOptions options;
+  options.model_path = model_path_;
+  options.input_width = 640;
+  options.input_height = 640;
+  options.input = ModelInput::BGR_IMAGE;
+  options.device =
+    !device.empty() ? device
+                    : (yaml["device"] ? yaml["device"].as<std::string>() : std::string());
+  options.infer_threads = infer_threads;
+  options.name = "YOLO11";
+  backend_ = create_backend(options);
 
-  input.model().set_layout("NCHW");
-
-  input.preprocess()
-    .convert_element_type(ov::element::f32)
-    .convert_color(ov::preprocess::ColorFormat::RGB)
-    .scale(255.0);
-
-  // TODO: ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY)
-  model = ppp.build();
-  compiled_model_ = core_.compile_model(
-    model, device_, ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
+  letterbox_buffer_ = cv::Mat(640, 640, CV_8UC3, cv::Scalar(0, 0, 0));
 }
 
 std::list<Armor> YOLO11::detect(const cv::Mat & raw_img, int frame_count)
@@ -74,29 +69,24 @@ std::list<Armor> YOLO11::detect(const cv::Mat & raw_img, int frame_count)
     bgr_img = raw_img;
   }
 
-  auto x_scale = static_cast<double>(640) / bgr_img.rows;
-  auto y_scale = static_cast<double>(640) / bgr_img.cols;
+  const int input_width = backend_->input_width();
+  const int input_height = backend_->input_height();
+  auto x_scale = static_cast<double>(input_height) / bgr_img.rows;
+  auto y_scale = static_cast<double>(input_width) / bgr_img.cols;
   auto scale = std::min(x_scale, y_scale);
   auto h = static_cast<int>(bgr_img.rows * scale);
   auto w = static_cast<int>(bgr_img.cols * scale);
 
-  // preproces
-  auto input = cv::Mat(640, 640, CV_8UC3, cv::Scalar(0, 0, 0));
+  // letterbox：左上角对齐，其余补 0
   auto roi = cv::Rect(0, 0, w, h);
-  cv::resize(bgr_img, input(roi), {w, h});
-  ov::Tensor input_tensor(ov::element::u8, {1, 640, 640, 3}, input.data);
+  letterbox_buffer_.setTo(cv::Scalar(0, 0, 0));
+  cv::resize(bgr_img, letterbox_buffer_(roi), {w, h});
 
-  /// infer
-  auto infer_request = compiled_model_.create_infer_request();
-  infer_request.set_input_tensor(input_tensor);
-  infer_request.infer();
+  // 后端负责把 BGR 图变成引擎输入；输出可能是 fp16，to_mat() 会处理好
+  const auto output = backend_->infer(letterbox_buffer_);
+  auto output_mat = output.to_mat();
 
-  // postprocess
-  auto output_tensor = infer_request.get_output_tensor();
-  auto output_shape = output_tensor.get_shape();
-  cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
-
-  return parse(scale, output, raw_img, frame_count);
+  return parse(scale, output_mat, raw_img, frame_count);
 }
 
 std::list<Armor> YOLO11::parse(

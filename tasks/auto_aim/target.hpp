@@ -63,6 +63,10 @@ private:
   double outpost_z_offset_[3] = {0, 0, 0};
 
   bool is_switch_, is_converged_;
+  // 平移运动状态（自适应平移过程噪声）
+  bool translation_static_ = false;
+  double static_translation_time_ = 0.0;
+  double moving_translation_time_ = 0.0;
 
   tools::ExtendedKalmanFilter ekf_;
   std::chrono::steady_clock::time_point t_;

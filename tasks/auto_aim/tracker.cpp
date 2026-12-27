@@ -245,7 +245,6 @@ bool Tracker::set_target(std::list<Armor> & armors, std::chrono::steady_clock::t
   if (armors.empty()) return false;
 
   auto & armor = armors.front();
-  solver_.solve(armor);
 
   // 根据兵种优化初始化参数
   auto is_balance = (armor.type == ArmorType::big) &&
@@ -295,8 +294,6 @@ bool Tracker::update_target(std::list<Armor> & armors, std::chrono::steady_clock
       //  || armor.center.x != min_x
     )
       continue;
-
-    solver_.solve(armor);
 
     target_.update(armor);
   }
