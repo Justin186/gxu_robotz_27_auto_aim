@@ -12,27 +12,28 @@
 namespace io
 {
 // ---------------------------------------------------------------------------
-// 27 赛季哨兵协议（以电控端 vision_comm.h V1.1.0 为准）
+// 27 赛季哨兵协议（以电控端 vision_comm.h V1.5.0 为准）
 //
 //   同一串口五帧，按帧头区分，全部 CRC16（0x1021 / 0xFFFF / 不反射，小端存放）：
-//     帧 A  视觉 → 云台  自瞄解       30 B  'S' 'P'（2027-01 增加 side 字节）
-//     帧 B  视觉 → 云台  导航+决策     20 B  0xA5
-//     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'
+//     帧 A  视觉 → 云台  自瞄解       30 B  'S' 'P'（含 side 字节与 4 档姿态）
+//     帧 B  视觉 → 云台  导航+决策     24 B  0xA5（V1.5 末尾新增 actual_yaw）
+//     帧 C  云台 → 视觉  状态回传     52 B  'G' 'S'（state 为 8 位状态位图）
 //     帧 D  云台 → 视觉  裁判/决策     64 B  0xB5 0xA5
-//     帧 F  云台 → 视觉  赛制专属     14 B  'S' 'G'
+//     帧 E  云台 → 视觉  赛制专属     14 B  'S' 'G'
 // ---------------------------------------------------------------------------
 
 // 帧 A mode 位域（视觉 → 云台）
 enum : uint8_t
 {
-  VF_MODE_AIM                = 1 << 0,  // 开启自瞄（大 y/小 y/小 p 跟随视觉）
-  // bit1~2：姿态指令（2 位）
+  // 保留（电控已不再使用）：自瞄由 stance=1(NORMAL) 控制
+  VF_MODE_AIM                = 1 << 0,
+  // bit1~2：姿态指令（2 位，共 4 档）
   VF_MODE_STANCE_SHIFT       = 1,
   VF_MODE_STANCE_MASK        = 3 << VF_MODE_STANCE_SHIFT,
-  VF_STANCE_HOLD             = 0,       // 保持当前姿态
+  VF_STANCE_HOLD             = 0,       // 保持当前姿态（不动）
   VF_STANCE_NORMAL           = 1,       // 恢复普通姿态（大 p 竖直）
-  VF_STANCE_TRAVERSE_ATTACK  = 2,       // 进攻过洞（大 p 水平）
-  VF_STANCE_TRAVERSE_DEFEND  = 3,       // 防御过洞
+  VF_STANCE_TRAVERSE_ATTACK  = 2,       // 从家到敌过洞（大 p 水平，大 y 朝向 0 rad）
+  VF_STANCE_TRAVERSE_DEFEND  = 3,       // 从敌到家过洞（大 p 水平，大 y 朝向 ±pi rad）
   VF_MODE_FRIC_ON            = 1 << 3,  // 摩擦轮起转
   VF_MODE_LOADER_ON          = 1 << 4,  // 允许拨弹
   VF_MODE_ZERO               = 1 << 5,  // 锁住当前朝向
@@ -40,28 +41,31 @@ enum : uint8_t
   VF_MODE_SIDE_TURN          = 1 << 7,  // 1=正朝侧向相机方向转向；此时帧 A side 字段有效
 };
 
-// 帧 C state：状态编号 0~5（不是位域），取值见电控端 vf_c_t.state 注释
-enum VfState : uint8_t
+// 帧 C state：8 位状态位图（V1.3 起从 0~5 枚举改回位图），各位相互独立、可同时为 1，
+// 视觉侧必须按位测试，不能按整字节相等判断
+enum VfStateBit : uint8_t
 {
-  VF_STATE_AIM_READY   = 0,  // 瞄准就绪
-  VF_STATE_HOLE_READY  = 1,  // 过洞就绪
-  VF_STATE_TRANSITING  = 2,  // 过渡中
-  VF_STATE_SHOOT_READY = 3,  // 射击就绪
-  VF_STATE_SCANNING    = 4,  // 扫描中
-  VF_STATE_FAULT       = 5,  // 故障
+  VF_STATE_FAULT      = 1 << 0,  // 故障（电机故障码 / 掉线 / IMU 离线）
+  VF_STATE_DISABLED   = 1 << 1,  // 输出无效：无力档或 boot 未完成
+  VF_STATE_SCAN       = 1 << 2,  // 正在扫描
+  VF_STATE_MOVING     = 1 << 3,  // 大 p 过渡中 / 过洞序列进行中
+  VF_STATE_TUNNEL_RDY = 1 << 4,  // 过洞就绪（大 p 水平且过洞序列完成）
+  VF_STATE_AIM_RDY    = 1 << 5,  // 瞄准就绪（大 p 竖直 + 小 p 到位 + aim_ready）
+  VF_STATE_FIRE_RDY   = 1 << 6,  // 发射机构就绪（独立于瞄准就绪）
+  VF_STATE_STANCE_OK  = 1 << 7,  // 姿态可请求（受控、非过渡、过洞序列未在跑）
 };
 
 struct SentryProtocol
 {
   static constexpr bool has_offset = false;  // 哨兵无稳态补偿偏置
   static constexpr bool has_nav = true;
-  static constexpr const char * name() { return "sentry-v1.1"; }
+  static constexpr const char * name() { return "sentry-v1.5"; }
 
   // 帧 C：云台 → 视觉（状态回传，52 B）
   struct __attribute__((packed)) RxFrame
   {
     uint8_t head[2] = {'G', 'S'};
-    uint8_t state;          // 状态编号 0~5（VfState）
+    uint8_t state;          // 8 位状态位图（VfStateBit）
     float yaw;
     float pitch;
     float yaw_vel;
@@ -108,11 +112,11 @@ struct SentryProtocol
     uint16_t crc16;
   };
 
-  // 帧 F：云台 → 视觉（赛制专属，14 B）
+  // 帧 E：云台 → 视觉（赛制专属，14 B）
   struct __attribute__((packed)) GameRx
   {
     uint8_t head[2] = {'S', 'G'};
-    uint8_t game_type;          // 1=RMUL 2=RMUC 0=未知
+    uint8_t game_type;          // 0=RMUL 1=RMUC
     uint16_t outpost_hp;        // RMUC：前哨站血量
     uint16_t base_hp;           // RMUC：基地血量
     uint8_t enemy_outpost_status;  // RMUC：敌方前哨站状态
@@ -137,7 +141,7 @@ struct SentryProtocol
     uint16_t crc16;
   };
 
-  // 帧 B：视觉 → 云台（导航 + 决策，20 B）
+  // 帧 B：视觉 → 云台（导航 + 决策 + actual_yaw，24 B）
   struct __attribute__((packed)) NavTx
   {
     uint8_t head = 0xA5;
@@ -149,14 +153,15 @@ struct SentryProtocol
     uint8_t cmd_trigger_remote_ammo; // 远程兑弹次数
     uint8_t cmd_trigger_remote_hp;   // 远程兑血次数
     uint8_t reserved[3];
+    float actual_yaw;  // 大 Yaw 场地角 rad（正对敌方=0，面向己方=±pi），V1.5 新增
     uint16_t crc16;
   };
 
   static_assert(sizeof(RxFrame) == 52, "帧 C 必须是 52 字节");
   static_assert(sizeof(NavRx) == 64, "帧 D 必须是 64 字节");
-  static_assert(sizeof(GameRx) == 14, "帧 F 必须是 14 字节");
+  static_assert(sizeof(GameRx) == 14, "帧 E 必须是 14 字节");
   static_assert(sizeof(TxFrame) == 30, "帧 A 必须是 30 字节");
-  static_assert(sizeof(NavTx) == 20, "帧 B 必须是 20 字节");
+  static_assert(sizeof(NavTx) == 24, "帧 B 必须是 24 字节");
 
   static constexpr size_t max_frame_size = 64;
 
@@ -225,7 +230,7 @@ struct SentryProtocol
       return;
     }
 
-    // RxKind::Game（帧 F）
+    // RxKind::Game（帧 E）
     GameRx f;
     std::memcpy(&f, frame, sizeof(f));
 
@@ -245,8 +250,9 @@ struct SentryProtocol
     TxFrame f{};
     f.mode = 0;
     if (cmd.control) f.mode |= VF_MODE_AIM;
-    // 姿态指令（GimbalCommand.stance：0=保持 1=普通 2=穿越），夹到 0..2，默认普通
-    uint8_t stance = cmd.stance <= 2 ? cmd.stance : 1;
+    // 姿态指令（GimbalCommand.stance：0=保持 1=普通 2=从家到敌 3=从敌到家），
+    // 夹到 0..3，默认普通姿态
+    uint8_t stance = cmd.stance <= 3 ? cmd.stance : 1;
     f.mode |= static_cast<uint8_t>(stance << VF_MODE_STANCE_SHIFT);
     f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
     // 侧向转向来源：0=左，1=右，2=无
@@ -280,6 +286,7 @@ struct SentryProtocol
     f.cmd_allow_ammo_target = cmd.cmd_allow_ammo_target;
     f.cmd_trigger_remote_ammo = cmd.cmd_trigger_remote_ammo;
     f.cmd_trigger_remote_hp = cmd.cmd_trigger_remote_hp;
+    f.actual_yaw = cmd.actual_yaw;
 
     tools::put_crc16(
       reinterpret_cast<uint8_t *>(&f), sizeof(f) - sizeof(f.crc16), order, tools::Crc16Kind::Ccitt);

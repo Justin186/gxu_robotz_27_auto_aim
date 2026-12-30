@@ -42,7 +42,7 @@ struct GimbalFeedback
   bool mode_valid = true;
 
   //哨兵
-  uint8_t state = 0;    // 状态位域，见 VfStateBit
+  uint8_t state = 0;    // 8 位状态位图，见 VfStateBit（按位测试，不能按整字节比较）
   float p1_angle = 0;   // 大 p 关节角 rad
   float p2_angle = 0;   // 小 p 关节角 rad
   uint8_t posture = 0;  // 规则姿态 1 攻 / 2 防 / 3 移
@@ -58,7 +58,9 @@ struct GimbalCommand
   float pitch = 0;  // 抬头为正（若电控相反，由 Gimbal 按 pitch_sign 翻转）
   float pitch_vel = 0;
   float pitch_acc = 0;
-  uint8_t stance = 1;  // 姿态指令（TraverseStanceCmd.stance_cmd）：0=保持 1=普通 2=穿越
+  // 姿态指令（TraverseStanceCmd.stance_cmd）：
+  //   0=保持 1=普通姿态 2=从家到敌过洞 3=从敌到家过洞
+  uint8_t stance = 1;
   uint8_t side_turn = SIDE_NONE;  // 侧向转向来源：0=左，1=右，2=无（哨兵协议专用）
 };
 
@@ -71,6 +73,9 @@ struct NavCommand
   uint16_t cmd_allow_ammo_target = 0;  // 兑换发弹量目标（单调递增）
   uint8_t cmd_trigger_remote_ammo = 0; // 远程兑弹次数（单调递增）
   uint8_t cmd_trigger_remote_hp = 0;   // 远程兑血次数（单调递增）
+  // 大 Yaw 场地角 rad（正对敌方=0，面向己方=±pi）。导航无有效 TF 时不发布指令，
+  // 调用方应保留上一次的值，不要用 0 覆盖
+  float actual_yaw = 0;
 };
 
 struct NavFeedback
@@ -102,10 +107,10 @@ struct NavFeedback
   uint8_t out_of_combat = 0;               // 脱战
 };
 
-// 帧 F 赛制专属数据（前哨站/基地/中心增益区，按 game_type 区分 RMUL/RMUC）
+// 帧 E 赛制专属数据（前哨站/基地/中心增益区，按 game_type 区分 RMUL/RMUC）
 struct GameFeedback
 {
-  uint8_t game_type = 0;              // 1=RMUL 2=RMUC 0=未知
+  uint8_t game_type = 0;              // 0=RMUL 1=RMUC
   uint16_t outpost_hp = 0;            // RMUC：前哨站血量
   uint16_t base_hp = 0;               // RMUC：基地血量
   uint8_t enemy_outpost_status = 0;   // RMUC：敌方前哨站状态

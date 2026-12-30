@@ -8,4 +8,5 @@
 
 std_msgs/Header header
 
-uint8 stance_cmd  # 姿态指令: 0=无操作(正常保持), 1=恢复普通姿态, 2=变换穿越姿态
+uint8   stance_cmd  # 0=无操作(正常保持), 1=恢复普通姿态, 2=从家到敌穿越姿态, 3=从敌到家穿越姿态
+float32 actual_yaw  # 当前大 Yaw (gimbal_yaw) 相对本方「家→敌」参考轴的实时偏航角（rad，ROS 右手系逆时针为正；面向敌方为 0，面向己方为 ±pi）

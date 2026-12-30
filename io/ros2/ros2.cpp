@@ -116,6 +116,9 @@ void ROS2::publish_referee(const NavFeedback & nav, const GameFeedback & game)
   robot.shooter_heat = nav.shooter_17mm_barrel_heat;
   robot.ammo_allow = nav.projectile_allowance_17mm;
   robot.is_attacked = nav.is_attacked;
+  // 帧 D（V1.5）尚未携带裁判 0x0201 的 robot_id，先按 0=未知 发；
+  // 等电控在帧 D 的 reserved 里补上后再解码填入（导航靠它判断红蓝方）
+  robot.robot_id = 0;
   robot_status_publisher_->publish(robot);
 
   // 实时增益（0x0204）
@@ -149,16 +152,16 @@ void ROS2::publish_referee(const NavFeedback & nav, const GameFeedback & game)
   decision.remaining_energy_pct = 0;
   sentry_decision_status_publisher_->publish(decision);
 
-  // RMUC 建筑状态（帧 F，game_type == 2）
+  // RMUC 建筑状态（帧 E，game_type == 1）
   gxu_msgs::msg::RMUCFieldStatus field;
   field.header.stamp = stamp;
   field.outpost_hp = game.outpost_hp;
   field.base_hp = game.base_hp;
   field.enemy_outpost_status = game.enemy_outpost_status;
-  field.big_energy_status = 0;  // 帧 F 未带，保持 0
+  field.big_energy_status = 0;  // 帧 E 未带，保持 0
   rmuc_field_status_publisher_->publish(field);
 
-  // RMUL 中心增益区（帧 F，game_type == 1）
+  // RMUL 中心增益区（帧 E，game_type == 0）
   gxu_msgs::msg::RMULFieldStatus rmul;
   rmul.header.stamp = stamp;
   rmul.center_zone_status = game.center_zone_status;

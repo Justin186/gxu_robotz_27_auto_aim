@@ -12,3 +12,4 @@ uint16 current_hp       # 当前血量
 uint16 shooter_heat     # 当前枪口热量
 uint16 ammo_allow       # 允许发弹量
 bool   is_attacked      # 受击标志
+uint8  robot_id         # 本机裁判 ID（0x0201）：0=未知，1~99=红方，101~199=蓝方

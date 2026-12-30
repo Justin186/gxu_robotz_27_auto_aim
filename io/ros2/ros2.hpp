@@ -45,7 +45,7 @@ public:
 
   // ---------------- 发往导航 ----------------
 
-  // 裁判系统 / 比赛状态（来自云台帧 D + 帧 F，按 gxu_msgs 契约拆分转发）
+  // 裁判系统 / 比赛状态（来自云台帧 D + 帧 E，按 gxu_msgs 契约拆分转发）
   void publish_referee(const NavFeedback & nav, const GameFeedback & game);
 
   // ---------------- 来自导航 ----------------

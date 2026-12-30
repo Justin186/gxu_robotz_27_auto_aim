@@ -301,7 +301,7 @@ void Gimbal::read_thread()
     } else if (spec->kind == RxKind::Nav) {
       std::lock_guard<std::mutex> lock(mutex_);
       nav_state_ = out.nav;
-    } else {  // RxKind::Game（帧 F 赛制专属）
+    } else {  // RxKind::Game（帧 E 赛制专属）
       std::lock_guard<std::mutex> lock(mutex_);
       game_state_ = out.game;
     }

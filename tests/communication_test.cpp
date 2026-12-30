@@ -136,6 +136,16 @@ void print_status(io::Gimbal & gimbal)
     "[nav] hp={} heat={} ammo={} posture={} progress={} remain={}s pos=({:.2f}, {:.2f})",
     nav.current_hp, nav.shooter_17mm_barrel_heat, nav.projectile_allowance_17mm,
     nav.current_posture, nav.game_progress, nav.stage_remain_time, nav.pos_x, nav.pos_y);
+
+  // 帧 C 的 state 是 8 位状态位图（见 VfStateBit），这里按位打印便于现场判断
+  tools::logger()->info(
+    "[state] 0x{:02X} p1={:.1f}deg p2={:.1f}deg posture={} fault={} tunnel_rdy={} aim_rdy={} "
+    "moving={}",
+    st.state, st.p1_angle * kRad2Deg, st.p2_angle * kRad2Deg, st.posture,
+    static_cast<bool>(st.state & io::VF_STATE_FAULT),
+    static_cast<bool>(st.state & io::VF_STATE_TUNNEL_RDY),
+    static_cast<bool>(st.state & io::VF_STATE_AIM_RDY),
+    static_cast<bool>(st.state & io::VF_STATE_MOVING));
 }
 
 }  // namespace

@@ -265,6 +265,14 @@ int main(int argc, char * argv[])
     io::NavCommand last_nav;  // 最近一条非零指令
     auto last_rx = std::chrono::steady_clock::now() - 1s;  // 一开始就当作已超时
 
+    // 穿越相关：最近一次收到的 ROS 指令（诊断日志用）与发给电控的大 Yaw。
+    // 导航无有效 TF 时不会发布指令，这里保留上一次的值，不用 0 冒充
+    uint8_t rx_stance_cmd = 1;
+    float rx_actual_yaw = 0;
+    float actual_yaw = 0;
+    auto last_stance_rx = std::chrono::steady_clock::now() - 1s;
+    auto last_log = std::chrono::steady_clock::now() - 1s;
+
     while (!quit) {
       auto now = std::chrono::steady_clock::now();
 
@@ -289,23 +297,42 @@ int main(int argc, char * argv[])
       nav.cmd_trigger_remote_ammo = sentry_cmd.cmd_trigger_remote_ammo;
       nav.cmd_trigger_remote_hp = sentry_cmd.cmd_trigger_remote_hp;
 
-      // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位）
+      // 穿越姿态指令（traverse_stance_cmd → 帧 A mode STANCE 位 + 帧 B actual_yaw）
       if (auto sc = ros2.traverse_stance_cmd()) {
         stance_cmd.store(sc->stance_cmd);
+        rx_stance_cmd = sc->stance_cmd;
+        rx_actual_yaw = sc->actual_yaw;
+        actual_yaw = sc->actual_yaw;
+        last_stance_rx = now;
       }
+      nav.actual_yaw = actual_yaw;
 
       gimbal.send_nav(nav);
 
       // 电控 → 导航（裁判/决策 + 赛制数据）
       ros2.publish_referee(gimbal.nav_state(), gimbal.game_state());
 
-      // 穿越姿态到位状态（帧 C state → traverse_stance_status）
-      {
-        auto gs = gimbal.state();
-        uint8_t stance_status = 0;
-        if (gs.state == 0) stance_status = 1;       // 普通姿态到位（瞄准就绪）
-        else if (gs.state == 1) stance_status = 2;  // 穿越姿态到位（过洞就绪）
-        ros2.publish_traverse_stance_status(stance_status);
+      // 穿越姿态到位状态（帧 C state 位图 → traverse_stance_status）
+      auto gs = gimbal.state();
+      uint8_t stance_status = 0;
+      if (gs.state & io::VF_STATE_FAULT) {
+        stance_status = 0;  // 故障：不算到位
+      } else if (gs.state & io::VF_STATE_TUNNEL_RDY) {
+        stance_status = 2;  // 过洞就绪（真实下趴稳定后电控才置位）
+      } else if ((gs.state & io::VF_STATE_AIM_RDY) && !(gs.state & io::VF_STATE_MOVING)) {
+        stance_status = 1;  // 普通直立就绪（瞄准就绪且不在过渡中）
+      }
+      ros2.publish_traverse_stance_status(stance_status);
+
+      // 过隧通信诊断（1 Hz）：区分「ROS 没收到」「映射漏判」「电控没切」
+      if (now - last_log >= 1s) {
+        last_log = now;
+        tools::logger()->info(
+          "[traverse] rx stance_cmd={} actual_yaw={:.3f} ({} ms ago) | tx_stance={} | "
+          "gs.state=0x{:02X} p1={:.3f} p2={:.3f} | stance_status={}",
+          rx_stance_cmd, rx_actual_yaw,
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - last_stance_rx).count(),
+          stance_cmd.load(), gs.state, gs.p1_angle, gs.p2_angle, stance_status);
       }
 
       std::this_thread::sleep_for(kNavPeriod);
