@@ -33,7 +33,7 @@
 //   主线程（相机帧率）        主海康 → yolo → tracker → target_queue
 //   Perceptron（库内线程）    左/右 USB → yolo → detection_queue
 //   控制线程（100Hz）         规划出云台指令 → gimbal.send
-//   导航线程（10Hz）          ROS2 cmd_vel/姿态 ⇄ 串口 nav 帧
+//   导航线程（50Hz）          ROS2 cmd_vel/姿态 ⇄ 串口 nav 帧
 //   Gimbal（库内线程）        串口收发（视觉帧 + nav 帧）
 //
 // 几条原则：
@@ -52,14 +52,13 @@ namespace
 // 控制线程周期 → 100Hz。云台底层需要比相机帧率更高的指令刷新率
 constexpr auto kPlanPeriod = 10ms;
 
-// 导航转发周期 → 10Hz
-constexpr auto kNavPeriod = 100ms;
+// 导航转发周期 → 50Hz。频率太低会让 nav→电控 的转发出现台阶（跳变）
+constexpr auto kNavPeriod = 20ms;
 
 // 导航超过这么久没给新指令就发零停车，避免断连后底盘继续按老指令跑
 constexpr double kNavTimeoutSec = 0.3;
 
-// 扫描：匀速扫掠的角速度（rad/s）
-constexpr double kScanSpeed = 2.0;
+// 扫描：由电控自己扫（帧 A 的 SCAN 位），视觉只负责开关，速度不在视觉侧定义
 
 // 丢掉目标后先保持不动这么多帧，给 tracker 一点恢复时间再切扫描
 constexpr int kLostFramesBeforeScan = 25;
@@ -128,7 +127,14 @@ int main(int argc, char * argv[])
   auto plan_thread = std::thread([&] {
     bool scanning = false;
     int lost_frames = 0;
-    double scan_yaw = 0;
+
+    // 扫描：开关交给电控，这里只锁存进入扫描时的角度，供扫描期间占位
+    double scan_yaw = 0;      // 扫描期间下发的 yaw（进入扫描时锁存）
+    double scan_pitch = 0;    // 扫描期间下发的 pitch（进入扫描时锁存）
+
+    // 刚丢目标的原地保持：进入保持时锁存一次，之后不再回读测量值
+    double hold_yaw = 0;
+    double hold_pitch = 0;
 
     // 侧向转向状态：转向期间朝该侧相机方向转；主相机发现目标立即锁定，
     // 超时仍未发现目标则停转并回自主扫描
@@ -143,12 +149,8 @@ int main(int argc, char * argv[])
     std::chrono::steady_clock::time_point side_suppress_until =
       std::chrono::steady_clock::now();
 
-    auto last = std::chrono::steady_clock::now();
-
     while (!quit) {
       auto now = std::chrono::steady_clock::now();
-      double dt = tools::delta_time(now, last);
-      last = now;
 
       auto gs = gimbal.state();
       auto target = target_queue.front();
@@ -240,19 +242,27 @@ int main(int argc, char * argv[])
             true, false, side_target_yaw, 0, 0, side_target_pitch, 0, 0, stance_cmd.load(),
             side_source);
         } else if (lost_frames < kLostFramesBeforeScan) {
-          // 刚丢目标：原地保持，别急着扫
+          // 刚丢目标：锁存当前角度原地保持，别急着扫。
+          // 不能每周期回读 gs.yaw/gs.pitch 当目标：那是"测量值→目标"的闭环，
+          // 只要电控侧有零点/比例偏差，每个周期都会累加一点，表现为缓慢漂移
+          if (lost_frames == 0) {
+            hold_yaw = gs.yaw;
+            hold_pitch = gs.pitch;
+          }
           ++lost_frames;
           gimbal.send(
-            true, false, gs.yaw, 0, 0, gs.pitch, 0, 0, stance_cmd.load(), io::SIDE_NONE);
+            true, false, hold_yaw, 0, 0, hold_pitch, 0, 0, stance_cmd.load(), io::SIDE_NONE);
         } else {
-          // 扫掠：从当前角度开始匀速转，只动 yaw，不动 pitch
+          // 扫掠：只给电控一个"开始扫描"的开关，扫描角速度与方向由电控自己决定。
+          // 期间下发的 yaw/pitch 只是进入扫描时的锁存值（电控扫描时不看这两个角度），
+          // 不回读测量值，避免"测量值当目标"的闭环漂移
           if (!scanning) {
             scanning = true;
             scan_yaw = gs.yaw;
+            scan_pitch = gs.pitch;
           }
-          scan_yaw = tools::limit_rad(scan_yaw + kScanSpeed * dt);
           gimbal.send(
-            true, false, scan_yaw, 0, 0, gs.pitch, 0, 0, stance_cmd.load(), io::SIDE_NONE);
+            true, false, scan_yaw, 0, 0, scan_pitch, 0, 0, stance_cmd.load(), io::SIDE_NONE, true);
         }
       }
 
@@ -260,7 +270,7 @@ int main(int argc, char * argv[])
     }
   });
 
-  // ---------------- 导航转发线程（10Hz）----------------
+  // ---------------- 导航转发线程（50Hz）----------------
   auto nav_thread = std::thread([&] {
     io::NavCommand last_nav;  // 最近一条非零指令
     auto last_rx = std::chrono::steady_clock::now() - 1s;  // 一开始就当作已超时

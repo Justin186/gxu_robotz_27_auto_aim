@@ -62,6 +62,9 @@ struct GimbalCommand
   //   0=保持 1=普通姿态 2=从家到敌过洞 3=从敌到家过洞
   uint8_t stance = 1;
   uint8_t side_turn = SIDE_NONE;  // 侧向转向来源：0=左，1=右，2=无（哨兵协议专用）
+  // 请求云台自主扫描（哨兵协议专用）：true=开启，扫描角速度由电控自己决定；
+  // false=停止扫描并跟随下发的 yaw/pitch
+  bool scan = false;
 };
 
 struct NavCommand

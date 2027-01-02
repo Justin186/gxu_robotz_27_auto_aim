@@ -254,7 +254,9 @@ struct SentryProtocol
     // 夹到 0..3，默认普通姿态
     uint8_t stance = cmd.stance <= 3 ? cmd.stance : 1;
     f.mode |= static_cast<uint8_t>(stance << VF_MODE_STANCE_SHIFT);
-    f.mode |= VF_MODE_SCAN_STOP;  // 视觉自行扫描，不让云台自主扫
+    // 扫描开关（反逻辑）：1=停止扫描，0=开启扫描。
+    // 扫描由电控自己做（角速度电控定），视觉只在没目标时打开这个开关
+    if (!cmd.scan) f.mode |= VF_MODE_SCAN_STOP;
     // 侧向转向来源：0=左，1=右，2=无
     f.side = cmd.side_turn <= SIDE_RIGHT ? cmd.side_turn : SIDE_NONE;
     if (f.side != SIDE_NONE) f.mode |= VF_MODE_SIDE_TURN;

@@ -159,7 +159,7 @@ void Gimbal::send(const GimbalCommand & cmd)
 
 void Gimbal::send(
   bool control, bool fire, float yaw, float yaw_vel, float yaw_acc, float pitch, float pitch_vel,
-  float pitch_acc, uint8_t stance, uint8_t side_turn)
+  float pitch_acc, uint8_t stance, uint8_t side_turn, bool scan)
 {
   GimbalCommand cmd;
   cmd.control = control;
@@ -172,6 +172,7 @@ void Gimbal::send(
   cmd.pitch_acc = pitch_acc;
   cmd.stance = stance;
   cmd.side_turn = side_turn;
+  cmd.scan = scan;
   send(cmd);
 }
 
